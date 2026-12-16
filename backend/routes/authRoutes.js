@@ -2,7 +2,6 @@ const express = require('express');
 const { body, validationResult } = require('express-validator');
 const User = require('../models/user');
 const Admin = require('../models/admin');
-const AdminLoginHistory = require('../models/adminLoginHistory');
 const { publicAccount, verifyPassword } = require('../utils/account');
 const { createSession, requireSession, revokeUserSessions } = require('../middleware/sessionAuth');
 
@@ -22,27 +21,16 @@ router.post(
 
     try {
       const email = req.body.email.trim().toLowerCase();
-      let accountType = 'admin';
-      let user = await Admin.findOne({ email, role: 'Admin', password: { $exists: true } }).select('+password');
-      if (!user) {
-        accountType = 'user';
-        user = await User.findOne({ email }).select('+password');
-      }
+      const user = await Admin.findOne({ email }).select('+password') ||
+        await User.findOne({ email }).select('+password');
       if (!user || user.deletedAt || !(await verifyPassword(req.body.password, user.password))) {
         return res.status(401).json({ error: 'Invalid email or password.' });
-      }
-
-      if (accountType === 'admin') {
-        await AdminLoginHistory.create({
-          userId: user._id,
-          email: user.email
-        });
       }
 
       return res.status(200).json({
         message: 'Login successful.',
         user: publicAccount(user),
-        sessionToken: createSession(user._id, accountType)
+        sessionToken: createSession(user)
       });
     } catch (error) {
       console.error('Account login failed:', error);
@@ -110,12 +98,12 @@ router.put('/profile', requireSession, async (req, res) => {
 
 router.delete('/profile', requireSession, async (req, res) => {
   try {
-    const Account = req.authAccountType === 'admin' ? Admin : User;
-    const deletedUser = await Account.findByIdAndDelete(req.authUser._id);
+    const AccountModel = req.authUser.constructor.modelName === 'Admin' ? Admin : User;
+    const deletedUser = await AccountModel.findByIdAndDelete(req.authUser._id);
     if (!deletedUser) {
       return res.status(404).json({ error: 'Account not found.' });
     }
-    revokeUserSessions(req.authUser._id, req.authAccountType);
+    revokeUserSessions(req.authUser._id, AccountModel.modelName);
     return res.status(200).json({ message: 'Account deleted successfully.' });
   } catch (error) {
     console.error('Could not delete account:', error);

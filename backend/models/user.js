@@ -18,8 +18,24 @@ const userSchema = new mongoose.Schema({
     role: {
         type: String,
         required: true,
-        enum: ['Admin', 'Customer', 'Vendor', 'Rider'],
+        enum: ['Customer', 'Vendor', 'Rider', 'Admin'],
         default: 'Customer'
+    },
+    adminLevel: {
+        type: String,
+        enum: ['super_admin', 'sub_admin']
+    },
+    vendorAgreementVersion: {
+        type: String,
+        default: null
+    },
+    vendorAgreementAcceptedAt: {
+        type: Date,
+        default: null
+    },
+    createdBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User'
     },
     password: {
         type: String,
@@ -56,15 +72,6 @@ const userSchema = new mongoose.Schema({
         }
     },
     licenseNumber: { type: String, trim: true },
-    adminLevel: {
-        type: String,
-        enum: ['super_admin', 'sub_admin']
-    },
-    createdBy: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'User',
-        default: null
-    },
     deletedAt: { type: Date, default: null }
 }, { timestamps: true }); // Automatically manages createdAt and updatedAt fields
 

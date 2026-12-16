@@ -6,12 +6,11 @@ const Admin = require('../models/admin');
 const SESSION_DURATION_MS = 24 * 60 * 60 * 1000;
 const sessions = new Map();
 
-
-function createSession(userId, accountType = 'user') {
+function createSession(account) {
     const token = crypto.randomBytes(32).toString('hex');
     sessions.set(token, {
-        userId: String(userId),
-        accountType,
+        userId: String(account._id),
+        accountType: account.constructor.modelName === 'Admin' ? 'Admin' : 'User',
         expiresAt: Date.now() + SESSION_DURATION_MS
     });
     return token;
@@ -38,14 +37,13 @@ async function requireSession(req, res, next) {
     }
 
     try {
-        const Account = session.accountType === 'admin' ? Admin : User;
-        const user = await Account.findById(session.userId);
+        const AccountModel = session.accountType === 'Admin' ? Admin : User;
+        const user = await AccountModel.findById(session.userId);
         if (!user || user.deletedAt) {
             sessions.delete(token);
             return res.status(401).json({ error: 'This account has been deleted and can no longer be accessed.' });
         }
         req.authUser = user;
-        req.authAccountType = session.accountType || 'user';
         return next();
     } catch (error) {
         console.error('Could not verify API session:', error);

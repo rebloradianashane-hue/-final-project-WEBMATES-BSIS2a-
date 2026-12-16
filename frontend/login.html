@@ -48,7 +48,7 @@
     <!-- TOP HEADER -->
     <header class="bg-[#059669] text-white shadow-md sticky top-0 z-40">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-            <div class="flex items-center gap-3">
+            <a href="index.html" aria-label="AtudTA home" class="flex items-center gap-3 text-white no-underline">
                 <div class="w-10 h-10 rounded-xl bg-spink-400 flex items-center justify-center text-white shadow-lg text-xl font-bold">
                     <i class="fa-solid fa-basket-shopping"></i>
                 </div>
@@ -58,7 +58,7 @@
                     </h1>
                     <p class="text-xs text-white">Local Wet Market Delivery System</p>
                 </div>
-            </div>
+            </a>
 
             <!-- Header Right Info & Session controls -->
             <div id="headerUserInfo" class="flex items-center gap-3">
@@ -75,14 +75,22 @@
 
     <!-- MAIN CONTAINER -->
     <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-grow w-full">
+        <div class="auth-market-art" aria-hidden="true">
+            <span class="auth-market-vendor">🧑‍🌾</span>
+            <span class="auth-market-cart">🛒</span>
+            <span class="auth-market-rider">🛵</span>
+            <span class="auth-market-basket">🧺</span>
+        </div>
 
         <!-- ========================================== -->
         <!-- 1. LOGIN SCREEN                            -->
         <!-- ========================================== -->
         <section id="loginPage" class="max-w-md mx-auto my-10 glass-card p-8 rounded-2xl shadow-xl border border-slate-200">
             <div class="text-center mb-6">
-                <div class="w-16 h-16 bg-spink-50 rounded-2xl text-spink-600 flex items-center justify-center text-2xl mx-auto mb-3">
+                <div class="relative w-16 h-16 bg-spink-50 rounded-2xl text-spink-600 flex items-center justify-center text-2xl mx-auto mb-3">
                     <i class="fa-solid fa-user-check"></i>
+                    <span class="absolute -top-2 -right-2 grid h-8 w-8 place-items-center rounded-full border-2 border-white bg-amber-100 text-base shadow-md" aria-hidden="true">🍅</span>
+                    <span class="absolute -bottom-2 -left-2 grid h-8 w-8 place-items-center rounded-full border-2 border-white bg-green-100 text-base shadow-md" aria-hidden="true">🥬</span>
                 </div>
                 <h2 class="text-2xl font-bold text-sage-800">Dagos, Suki!</h2>
                 <p class="text-sm text-slate-500">Log in to your AtudTA Wet Market account.</p>

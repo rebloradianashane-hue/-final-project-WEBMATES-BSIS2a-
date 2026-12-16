@@ -65,7 +65,7 @@ router.post(
       return res.status(201).json({
         message: 'User account registered successfully',
         user: publicAccount(user),
-        sessionToken: createSession(user._id)
+        sessionToken: createSession(user)
       });
     } catch (error) {
       if (error.code === 11000) {

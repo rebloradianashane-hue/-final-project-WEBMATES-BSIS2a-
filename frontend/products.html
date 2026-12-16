@@ -87,10 +87,10 @@
                     <h2 class="text-2xl font-black mt-1">Fresh Products Delivered to Your Doorstep</h2>
                     <p class="text-white text-sm">Welcome back, <span class="userName font-bold text-white">Customer</span>!</p>
                 </div>
-                <button id="customerBannerCartButton" onclick="toggleCartModal(true)" class="bg-spink-400 hover:bg-spink-600 text-white font-bold px-5 py-3 rounded-xl shadow-md transition flex items-center gap-3">
-                    <i class="fa-solid fa-cart-shopping text-lg"></i>
-                    <span>View Cart</span>
-                    <span id="cartBadgeCount" class="bg-white text-spink-600 text-xs px-2 py-0.5 rounded-full font-extrabold">0</span>
+                <button id="customerBannerCartButton" type="button" onclick="toggleCartModal(true)" aria-label="View cart, 0 items" title="View cart"
+                    class="relative grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-spink-400 text-2xl shadow-md transition hover:bg-spink-600">
+                    <span aria-hidden="true">🛒</span>
+                    <span id="cartBadgeCount" class="absolute -right-1 -top-1 min-w-5 rounded-full bg-white px-1.5 py-0.5 text-center text-xs font-extrabold text-spink-600">0</span>
                 </button>
             </div>
 
@@ -113,26 +113,38 @@
 
                     <!-- Customer order lists -->
                     <div id="customerIncomingOrdersPanel" class="glass-card p-5 rounded-2xl shadow-sm hidden">
-                        <h3 class="font-bold text-sage-800 mb-3 flex items-center gap-2">
-                            <i class="fa-solid fa-truck-fast text-blue-600"></i> Incoming Orders
+                        <h3 class="mb-3">
+                            <button type="button" onclick="toggleCustomerSidebarSection(this)" aria-expanded="false" aria-controls="customerIncomingOrdersList"
+                                class="flex w-full items-center justify-between gap-3 text-left font-bold text-sage-800 hover:text-emerald-700">
+                                <span class="flex items-center gap-2"><i class="fa-solid fa-truck-fast text-blue-600"></i> Incoming Orders</span>
+                                <i class="fa-solid fa-chevron-down text-xs transition-transform" data-section-chevron aria-hidden="true"></i>
+                            </button>
                         </h3>
-                        <div id="customerIncomingOrdersList" class="space-y-3 pr-1">
+                        <div id="customerIncomingOrdersList" class="hidden space-y-3 pr-1">
                             <!-- Populated dynamically -->
                         </div>
                     </div>
                     <div id="customerReviewableOrdersPanel" class="glass-card p-5 rounded-2xl shadow-sm hidden">
-                        <h3 class="font-bold text-sage-800 mb-3 flex items-center gap-2">
-                            <i class="fa-solid fa-comment-dots text-emerald-600"></i> Delivered: Ready to Review
+                        <h3 class="mb-3">
+                            <button type="button" onclick="toggleCustomerSidebarSection(this)" aria-expanded="false" aria-controls="customerReviewableOrdersList"
+                                class="flex w-full items-center justify-between gap-3 text-left font-bold text-sage-800 hover:text-emerald-700">
+                                <span class="flex items-center gap-2"><i class="fa-solid fa-comment-dots text-emerald-600"></i> Delivered: Ready to Review</span>
+                                <i class="fa-solid fa-chevron-down text-xs transition-transform" data-section-chevron aria-hidden="true"></i>
+                            </button>
                         </h3>
-                        <div id="customerReviewableOrdersList" class="space-y-3 pr-1">
+                        <div id="customerReviewableOrdersList" class="hidden space-y-3 pr-1">
                             <!-- Populated dynamically -->
                         </div>
                     </div>
                     <div id="customerMyReviewsPanel" class="glass-card p-5 rounded-2xl shadow-sm hidden">
-                        <h3 class="font-bold text-sage-800 mb-3 flex items-center gap-2">
-                            <i class="fa-solid fa-star text-amber-500"></i> My Reviewed Products
+                        <h3 class="mb-3">
+                            <button type="button" onclick="toggleCustomerSidebarSection(this)" aria-expanded="false" aria-controls="customerMyReviewsList"
+                                class="flex w-full items-center justify-between gap-3 text-left font-bold text-sage-800 hover:text-emerald-700">
+                                <span class="flex items-center gap-2"><i class="fa-solid fa-star text-amber-500"></i> My Reviewed Products</span>
+                                <i class="fa-solid fa-chevron-down text-xs transition-transform" data-section-chevron aria-hidden="true"></i>
+                            </button>
                         </h3>
-                        <div id="customerMyReviewsList" class="space-y-3 pr-1">
+                        <div id="customerMyReviewsList" class="hidden space-y-3 pr-1">
                             <!-- Populated dynamically -->
                         </div>
                     </div>
@@ -186,7 +198,7 @@
                         <label for="reviewOrder" class="block text-xs font-bold text-slate-500 uppercase mb-1">Delivered Order</label>
                         <select id="reviewOrder" required class="w-full p-2 border rounded-lg text-sm"></select>
                     </div>
-                    <textarea id="reviewComment" rows="3" placeholder="Write feedback about this product..." required class="w-full p-2 border rounded-lg text-sm text-slate-900 placeholder:text-slate-400"></textarea>
+                    <textarea id="reviewComment" rows="3" placeholder="Write feedback about this product..." required class="w-full p-2 border rounded-lg text-sm"></textarea>
                     <p id="reviewEligibilityMessage" class="text-xs text-slate-500"></p>
                     <button id="submitReviewButton" type="submit" class="bg-sage-600 text-white font-bold px-4 py-2 rounded-lg text-sm hover:bg-sage-700 transition">Submit Review</button>
                 </form>

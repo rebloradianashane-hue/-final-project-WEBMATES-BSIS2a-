@@ -3,6 +3,61 @@
             font-family: 'Plus Jakarta Sans', sans-serif;
             background-color: #F8FAFC;
         }
+        body[data-app-page="login"],
+        body[data-app-page="signup"] {
+            background:
+                radial-gradient(ellipse at 8% 28%, rgba(251, 113, 133, 0.09), transparent 27rem),
+                radial-gradient(ellipse at 92% 70%, rgba(16, 185, 129, 0.10), transparent 30rem),
+                #F8FAFC;
+        }
+        .auth-market-art {
+            position: absolute;
+            z-index: 0;
+            inset: 0;
+            overflow: hidden;
+            pointer-events: none;
+        }
+        .auth-market-art span {
+            position: absolute;
+            display: block;
+            opacity: 0.27;
+            line-height: 1;
+            filter: drop-shadow(0 6px 8px rgba(15, 23, 42, 0.12));
+        }
+        .auth-market-vendor {
+            top: 12rem;
+            left: 3%;
+            font-size: clamp(3rem, 5vw, 4.5rem);
+            transform: rotate(-14deg);
+        }
+        .auth-market-cart {
+            top: 27rem;
+            left: 13%;
+            font-size: clamp(2.4rem, 3.5vw, 3.2rem);
+            transform: rotate(8deg);
+        }
+        .auth-market-rider {
+            top: 18rem;
+            right: 13%;
+            font-size: clamp(3.2rem, 5vw, 4rem);
+            transform: rotate(10deg);
+        }
+        .auth-market-basket {
+            top: 32rem;
+            right: 3%;
+            font-size: clamp(2rem, 3vw, 2.8rem);
+            transform: rotate(-8deg);
+        }
+        body[data-app-page="login"] main,
+        body[data-app-page="signup"] main {
+            position: relative;
+            z-index: 1;
+        }
+        body[data-app-page="login"] main > section,
+        body[data-app-page="signup"] main > section {
+            position: relative;
+            z-index: 1;
+        }
         /* Custom Scrollbar */
         ::-webkit-scrollbar {
             width: 6px;
@@ -22,9 +77,6 @@
             background: rgba(255, 255, 255, 0.95);
             backdrop-filter: blur(10px);
             border: 1px solid rgba(226, 232, 240, 0.8);
-        }
-        .review-comment {
-            color: #000000;
         }
         .customer-welcome-banner {
             box-sizing: border-box;
@@ -126,7 +178,23 @@
             }
         }
 
+        @media (min-width: 481px) and (max-width: 700px) {
+            .auth-market-vendor,
+            .auth-market-cart {
+                left: 0;
+            }
+
+            .auth-market-rider,
+            .auth-market-basket {
+                right: 0;
+            }
+        }
+
         @media (max-width: 480px) {
+            .auth-market-art {
+                display: none;
+            }
+
             main.max-w-7xl {
                 padding-right: 1rem;
                 padding-left: 1rem;

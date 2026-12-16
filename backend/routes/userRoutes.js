@@ -95,7 +95,7 @@ router.post('/', async (req, res) => {
 // ==========================================
 router.get('/', async (req, res) => {
     try {
-        const users = await User.find({ deletedAt: null });
+        const users = await User.find({ role: { $ne: 'Admin' }, deletedAt: null });
         res.status(200).json(users.map(publicAccount));
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -132,7 +132,8 @@ router.put('/:id', requireSession, async (req, res) => {
             .map(field => [field, body[field]])
     );
     try {
-        const updatedUser = await User.findOneAndUpdate(
+        const AccountModel = req.authUser.constructor;
+        const updatedUser = await AccountModel.findOneAndUpdate(
             { _id: req.params.id, deletedAt: null },
             updates,
             { new: true, runValidators: true }
@@ -155,11 +156,12 @@ router.delete('/:id', requireSession, async (req, res) => {
     }
 
     try {
-        const deletedUser = await User.findByIdAndDelete(req.authUser._id);
+        const AccountModel = req.authUser.constructor;
+        const deletedUser = await AccountModel.findByIdAndDelete(req.authUser._id);
         if (!deletedUser) {
             return res.status(404).json({ error: 'Account not found.' });
         }
-        revokeUserSessions(req.authUser._id);
+        revokeUserSessions(req.authUser._id, AccountModel.modelName);
         return res.status(200).json({ message: 'Account deleted successfully.' });
     } catch (error) {
         console.error('Could not permanently delete user account:', error);

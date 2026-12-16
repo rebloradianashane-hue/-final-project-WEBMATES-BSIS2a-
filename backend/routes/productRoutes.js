@@ -2,6 +2,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const Product = require('../models/product');
 const { requireSession } = require('../middleware/sessionAuth');
+const { isVendorAgreementAccepted } = require('../utils/vendorAgreement');
 
 const router = express.Router();
 const validCategories = ['Fish', 'Meat', 'Vegetables', 'Fruits', 'Spices'];
@@ -80,6 +81,9 @@ async function addProduct(req, res) {
     if (req.authUser.role !== 'Vendor') {
         return res.status(403).json({ error: 'Only vendor accounts can add products.' });
     }
+    if (!isVendorAgreementAccepted(req.authUser)) {
+        return res.status(403).json({ error: 'Accept the fresh produce agreement in Settings before listing products.' });
+    }
     const validationError = validateProductInput(req.body);
     if (validationError) {
         return res.status(400).json({ error: validationError });
@@ -107,10 +111,14 @@ async function addProduct(req, res) {
 router.get('/', async (req, res) => {
     try {
         const products = await Product.find({ deletedAt: null })
-            .populate('vendorID', 'name stallName stallNumber contactNumber')
+            .populate('vendorID', 'name stallName stallNumber contactNumber vendorAgreementVersion vendorAgreementAcceptedAt')
             .sort({ createdAt: -1 })
             .lean();
-        return res.status(200).json(products.map(toClientProduct));
+        return res.status(200).json(
+            products
+                .filter(product => isVendorAgreementAccepted(product.vendorID))
+                .map(toClientProduct)
+        );
     } catch (error) {
         console.error('Could not load products:', error);
         return res.status(500).json({ error: 'Could not load products from the database.' });
@@ -123,6 +131,9 @@ router.post('/add', requireSession, addProduct);
 router.put('/:id', requireSession, async (req, res) => {
     if (req.authUser.role !== 'Vendor') {
         return res.status(403).json({ error: 'Only vendor accounts can update products.' });
+    }
+    if (!isVendorAgreementAccepted(req.authUser)) {
+        return res.status(403).json({ error: 'Accept the fresh produce agreement in Settings before updating products.' });
     }
     if (!mongoose.isValidObjectId(req.params.id)) {
         return res.status(400).json({ error: 'Invalid product ID.' });
@@ -222,14 +233,22 @@ router.post('/reserve-stock', requireSession, async (req, res) => {
         }
 
         const products = await Product.find({ _id: { $in: [...quantities.keys()] }, deletedAt: null })
-            .populate('vendorID', 'name stallName stallNumber contactNumber')
+            .populate('vendorID', 'name stallName stallNumber contactNumber vendorAgreementVersion vendorAgreementAcceptedAt')
             .lean();
+        if (products.some(product => !isVendorAgreementAccepted(product.vendorID))) {
+            const error = new Error('Some products belong to vendors who have not accepted the fresh produce agreement.');
+            error.status = 403;
+            throw error;
+        }
         return res.status(200).json({ products: products.map(toClientProduct) });
     } catch (error) {
         try {
             await restoreReservedStock(reserved);
         } catch (rollbackError) {
             console.error('Could not roll back a partial stock reservation:', rollbackError);
+        }
+        if (error.status) {
+            return res.status(error.status).json({ error: error.message });
         }
         console.error('Could not reserve product stock:', error);
         return res.status(500).json({ error: 'Could not reserve product stock.' });

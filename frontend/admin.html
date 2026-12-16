@@ -30,8 +30,8 @@
 
     <div id="toastContainer" class="fixed top-20 right-5 z-50 flex w-[calc(100%-2.5rem)] max-w-md flex-col gap-2 pointer-events-none sm:w-full"></div>
 
-    <div id="profileModal" class="fixed inset-0 z-50 hidden flex justify-start bg-slate-900/40" onclick="if (event.target === this) toggleSettingsModal(false)">
-        <div class="glass-card relative h-[calc(100%-1.5rem)] w-full max-w-md overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl my-3 ml-3">
+    <div id="profileModal" class="fixed inset-0 z-50 hidden justify-end bg-slate-900/40" onclick="if (event.target === this) toggleSettingsModal(false)">
+        <div class="glass-card relative h-[calc(100%-1.5rem)] w-full max-w-md overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl my-3 mr-3">
             <button type="button" aria-label="Close profile" onclick="toggleSettingsModal(false)" class="absolute right-4 top-4 text-slate-500 hover:text-slate-800">
                 <i class="fa-solid fa-xmark"></i>
             </button>
@@ -69,54 +69,86 @@
             </span>
         </div>
 
-        <section class="grid grid-cols-2 gap-4 lg:grid-cols-4 mb-8" aria-label="Account statistics">
-            <article class="glass-card rounded-2xl p-5 border border-slate-200">
-                <p class="text-xs font-bold uppercase text-slate-500">Active Users</p>
-                <p id="adminActiveUsers" class="mt-2 text-3xl font-extrabold text-emerald-700">-</p>
-            </article>
-            <article class="glass-card rounded-2xl p-5 border border-slate-200">
-                <p class="text-xs font-bold uppercase text-slate-500">Suspended</p>
-                <p id="adminSuspendedUsers" class="mt-2 text-3xl font-extrabold text-rose-700">-</p>
-            </article>
-            <article class="glass-card rounded-2xl p-5 border border-slate-200">
-                <p class="text-xs font-bold uppercase text-slate-500">Customers</p>
-                <p id="adminCustomers" class="mt-2 text-3xl font-extrabold text-sky-700">-</p>
-            </article>
-            <article class="glass-card rounded-2xl p-5 border border-slate-200">
-                <p class="text-xs font-bold uppercase text-slate-500">Vendors</p>
-                <p id="adminVendors" class="mt-2 text-3xl font-extrabold text-violet-700">-</p>
-            </article>
-        </section>
-
-        <section class="grid grid-cols-2 gap-4 md:grid-cols-4 mb-8" aria-label="System statistics">
-            <article class="rounded-2xl bg-slate-800 p-5 text-white"><p class="text-xs text-slate-300">Riders</p><p id="adminRiders" class="mt-2 text-2xl font-bold">-</p></article>
-            <article class="rounded-2xl bg-slate-800 p-5 text-white"><p class="text-xs text-slate-300">Products</p><p id="adminProducts" class="mt-2 text-2xl font-bold">-</p></article>
-            <article class="rounded-2xl bg-slate-800 p-5 text-white"><p class="text-xs text-slate-300">Orders</p><p id="adminOrders" class="mt-2 text-2xl font-bold">-</p></article>
-            <article class="rounded-2xl bg-slate-800 p-5 text-white"><p class="text-xs text-slate-300">Deliveries</p><p id="adminDeliveries" class="mt-2 text-2xl font-bold">-</p></article>
-        </section>
-
-        <section id="createAdminForm" class="glass-card hidden rounded-2xl border border-slate-200 p-5 mb-6" data-settings-only="true">
-            <div class="mb-4">
-                <h3 class="font-extrabold text-slate-800">Add Admin User</h3>
-                <p class="text-xs text-slate-500">Only the ATUDTA Super Admin can create another Admin User.</p>
-            </div>
-            <form class="grid gap-3 md:grid-cols-2" onsubmit="createAdminUser(event)">
-                <input id="adminName" type="text" required placeholder="Admin name" class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm">
-                <input id="adminEmail" type="email" required placeholder="Admin email" class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm">
-                <input id="adminPassword" type="password" required minlength="6" pattern="(?=.*[A-Z])(?=.*[0-9]).{6,}" title="Use at least 6 characters, one uppercase letter, and one number." placeholder="Strong password" class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm">
-                <input id="adminContact" type="tel" required pattern="09[0-9]{9}" placeholder="09123456789" class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm">
-                <input id="adminAddress" type="text" required placeholder="Address" class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm md:col-span-2">
-                <button type="submit" class="rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-600 md:col-span-2">
-                    <i class="fa-solid fa-user-shield mr-1"></i> Create Admin User
+        <div class="mb-8 overflow-x-auto pb-2">
+            <section class="grid min-w-[900px] grid-cols-6 gap-4" aria-label="Admin records">
+                <button type="button" onclick="showAdminRecords('customers')" aria-label="View customer accounts" class="glass-card cursor-pointer rounded-2xl border border-sky-200 bg-sky-50 p-4 text-left text-sky-950 shadow-sm transition hover:border-sky-400 hover:bg-sky-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500">
+                    <p class="text-xs font-bold uppercase text-sky-800">Customers</p><p id="adminCustomers" class="mt-2 text-2xl font-extrabold text-sky-700">-</p>
                 </button>
-            </form>
+                <button type="button" onclick="showAdminRecords('vendors')" aria-label="View vendor accounts" class="glass-card cursor-pointer rounded-2xl border border-violet-200 bg-violet-50 p-4 text-left text-violet-950 shadow-sm transition hover:border-violet-400 hover:bg-violet-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500">
+                    <p class="text-xs font-bold uppercase text-violet-800">Vendors</p><p id="adminVendors" class="mt-2 text-2xl font-extrabold text-violet-700">-</p>
+                </button>
+                <button type="button" onclick="showAdminRecords('riders')" aria-label="View rider accounts" class="glass-card cursor-pointer rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-left text-emerald-900 shadow-sm transition hover:border-emerald-400 hover:bg-emerald-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500">
+                    <p class="text-xs font-bold uppercase text-emerald-800">Riders</p><p id="adminRiders" class="mt-2 text-2xl font-extrabold text-emerald-700">-</p>
+                </button>
+                <button type="button" onclick="showAdminRecords('products')" aria-label="View products" class="glass-card cursor-pointer rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left text-amber-950 shadow-sm transition hover:border-amber-400 hover:bg-amber-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500">
+                    <p class="text-xs font-bold uppercase text-amber-800">Products</p><p id="adminProducts" class="mt-2 text-2xl font-extrabold text-amber-700">-</p>
+                </button>
+                <button type="button" onclick="showAdminRecords('orders')" aria-label="View orders" class="glass-card cursor-pointer rounded-2xl border border-rose-200 bg-rose-50 p-4 text-left text-rose-950 shadow-sm transition hover:border-rose-400 hover:bg-rose-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-500">
+                    <p class="text-xs font-bold uppercase text-rose-800">Orders</p><p id="adminOrders" class="mt-2 text-2xl font-extrabold text-rose-700">-</p>
+                </button>
+                <button type="button" onclick="showAdminRecords('deliveries')" aria-label="View deliveries" class="glass-card cursor-pointer rounded-2xl border border-cyan-200 bg-cyan-50 p-4 text-left text-cyan-950 shadow-sm transition hover:border-cyan-400 hover:bg-cyan-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500">
+                    <p class="text-xs font-bold uppercase text-cyan-800">Deliveries</p><p id="adminDeliveries" class="mt-2 text-2xl font-extrabold text-cyan-700">-</p>
+                </button>
+            </section>
+        </div>
+
+        <div id="createAdminModal" class="fixed inset-0 z-[45] hidden items-center justify-center bg-slate-900/50 px-4 py-6" role="dialog" aria-modal="true" aria-labelledby="createAdminTitle" onclick="if (event.target === this) toggleCreateAdminModal(false)" onkeydown="if (event.key === 'Escape') { event.stopPropagation(); toggleCreateAdminModal(false); }">
+            <section class="glass-card w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+                <header class="mb-4 flex items-start justify-between gap-4">
+                    <div>
+                        <h2 id="createAdminTitle" class="font-extrabold text-slate-800">Add Admin User</h2>
+                        <p class="mt-1 text-xs text-slate-500">Only the ATUDTA Super Admin can create another Admin User.</p>
+                    </div>
+                    <button type="button" aria-label="Close dialog" onclick="toggleCreateAdminModal(false)" class="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800">
+                        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                    </button>
+                </header>
+                <form id="createAdminForm" class="grid gap-3 md:grid-cols-2" onsubmit="createAdminUser(event)">
+                    <input id="adminName" type="text" autocapitalize="words" required placeholder="Admin name" class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm">
+                    <input id="adminEmail" type="email" required placeholder="Admin email" class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm">
+                    <label class="space-y-1 text-xs font-semibold text-slate-600 md:col-span-2">
+                        <span>Role / Position</span>
+                        <input id="adminTitle" type="text" required maxlength="80" placeholder="e.g. Backend Developer or Database Manager" class="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-normal text-slate-800">
+                    </label>
+                    <div class="flex min-w-0 rounded-xl border border-slate-300">
+                        <input id="adminPassword" type="password" autocomplete="new-password" required minlength="6" pattern="(?=.*[A-Z])(?=.*[0-9]).{6,}" title="Use at least 6 characters, one uppercase letter, and one number." placeholder="Strong password" class="min-w-0 flex-1 rounded-l-xl px-4 py-2.5 text-sm focus:outline-none">
+                        <button type="button" onclick="togglePasswordVisibility('adminPassword', this)" class="rounded-r-xl px-3 text-slate-500 hover:text-slate-800" aria-label="Show password" aria-pressed="false">
+                            <i class="fa-solid fa-eye" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    <input id="adminContact" type="tel" inputmode="numeric" autocomplete="tel" required pattern="09[0-9]{9}" minlength="11" maxlength="11" title="Enter exactly 11 digits starting with 09." placeholder="09123456789" aria-label="Admin mobile number" oninput="this.value = this.value.replace(/\D/g, '').slice(0, 11)" class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm">
+                    <input id="adminAddress" type="text" required placeholder="Address" class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm md:col-span-2">
+                    <div class="flex justify-end gap-2 md:col-span-2">
+                        <button type="button" onclick="toggleCreateAdminModal(false)" class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                            Cancel
+                        </button>
+                        <button type="submit" class="rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-600">
+                            <i class="fa-solid fa-user-shield mr-1"></i> Create Admin User
+                        </button>
+                    </div>
+                </form>
+            </section>
+        </div>
+
+        <section id="adminManagementSection" class="hidden glass-card mb-6 rounded-2xl border border-slate-200 px-5 py-4">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                    <button id="adminManagementToggle" type="button" class="text-left text-sm font-bold text-emerald-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600" onclick="toggleAdminManagementModal(true)" aria-expanded="false" aria-controls="adminManagementModal">
+                        Admin Management <i class="fa-solid fa-arrow-up-right-from-square ml-1 text-xs" aria-hidden="true"></i>
+                    </button>
+                    <p class="mt-1 text-xs text-slate-500">Click to view all Admin accounts.</p>
+                </div>
+                <button id="createAdminFormToggle" type="button" class="hidden shrink-0 text-sm font-semibold text-emerald-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600" onclick="toggleCreateAdminModal(true)" aria-expanded="false" aria-controls="createAdminModal">
+                    Add another admin
+                </button>
+            </div>
         </section>
 
         <section class="glass-card rounded-2xl border border-slate-200 overflow-hidden">
             <div class="flex items-center justify-between border-b border-slate-200 px-5 py-4">
                 <div>
                     <h3 class="font-extrabold text-slate-800">User Management</h3>
-                    <p class="text-xs text-slate-500">See accounts and the Super Admin who created each Admin User.</p>
+                    <p class="text-xs text-slate-500">Manage customer, vendor, and rider accounts. Rider performance flags highlight reports or an average rating below 3/5; admins can review and suspend or restore riders.</p>
                 </div>
                 <button type="button" onclick="renderAll()" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">
                     <i class="fa-solid fa-rotate mr-1"></i> Refresh
@@ -130,7 +162,7 @@
                             <th class="px-4 py-3">Email</th>
                             <th class="px-4 py-3">Role</th>
                             <th class="px-4 py-3">Status</th>
-                            <th class="px-4 py-3 text-right">Created By</th>
+                            <th class="px-4 py-3 text-right">Action</th>
                         </tr>
                     </thead>
                     <tbody id="adminUsersTableBody" class="divide-y divide-slate-100">
@@ -140,6 +172,48 @@
             </div>
         </section>
     </main>
+
+    <div id="adminManagementModal" class="fixed inset-0 z-[65] hidden items-center justify-center bg-slate-900/50 px-4 py-6" role="dialog" aria-modal="true" aria-labelledby="adminManagementTitle" onclick="if (event.target === this) toggleAdminManagementModal(false)" onkeydown="if (event.key === 'Escape') { event.stopPropagation(); toggleAdminManagementModal(false); }">
+        <section class="glass-card flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <header class="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
+                <div>
+                    <h2 id="adminManagementTitle" class="text-xl font-extrabold text-slate-800">Admin Management</h2>
+                    <p class="mt-1 text-xs text-slate-500">All Admin accounts, including the Super Admin and Admin Users.</p>
+                </div>
+                <button type="button" onclick="toggleAdminManagementModal(false)" aria-label="Close Admin Management" class="rounded-lg p-2 text-xl text-slate-600 hover:bg-slate-100">
+                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+            </header>
+            <div class="overflow-auto">
+                <table class="w-full min-w-[700px] text-left font-sans text-sm">
+                    <thead class="bg-slate-50 text-xs font-bold uppercase tracking-wide text-slate-600">
+                        <tr>
+                            <th class="px-4 py-3">Name</th>
+                            <th class="px-4 py-3">Email</th>
+                            <th class="px-4 py-3">Position / Access</th>
+                            <th class="px-4 py-3">Status</th>
+                            <th class="px-4 py-3 text-right">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="adminAccountsTableBody" class="divide-y divide-slate-100">
+                        <tr><td colspan="5" class="px-4 py-8 text-center text-slate-500">Loading Admin accounts...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    <div id="adminRecordsModal" class="fixed inset-0 z-[70] hidden items-center justify-center bg-slate-900/50 px-4 py-6" role="dialog" aria-modal="true" aria-labelledby="adminRecordsTitle" onclick="if (event.target === this) closeAdminRecords()">
+        <section class="glass-card flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <header class="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+                <h2 id="adminRecordsTitle" class="text-xl font-extrabold text-slate-800">Records</h2>
+                <button type="button" onclick="closeAdminRecords()" aria-label="Close records" class="rounded-lg p-2 text-xl text-slate-600 hover:bg-slate-100">
+                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+            </header>
+            <div id="adminRecordsContent" class="overflow-auto p-5" aria-live="polite"></div>
+        </section>
+    </div>
 
     <footer class="bg-[#059669] text-white py-6 text-center text-xs">
         <p>&copy; 2026 AtudTA Wet Market Platform. Administrator Console.</p>

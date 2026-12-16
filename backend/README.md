@@ -33,7 +33,7 @@ For development with automatic restarts:
 npm run dev
 ```
 
-The server starts listening only after it connects to MongoDB. When startup succeeds, open `http://localhost:5000` (or the configured port).
+The server starts listening only after it connects to MongoDB. When startup succeeds, open `http://localhost:5000` (or the configured port) to load the public `index.html` homepage.
 
 ## Docker Compose
 
@@ -43,6 +43,8 @@ Docker Compose is not configured in this repository yet; it has no `compose.yaml
 
 - `/api/register` — account registration
 - `/api/auth` — login and account profile
+- `/api/admin` — admin dashboard, user management, and rider/order/product/delivery records
+- `/api/vendor` — fresh produce agreement acceptance and monthly paid sales
 - `/api/users` — user accounts
 - `/api/products` — products
 - `/api/reviews` — product reviews
@@ -52,11 +54,11 @@ Docker Compose is not configured in this repository yet; it has no `compose.yaml
 
 Protected routes require a valid session token.
 
-## Admin account storage
+Vendors must accept the honesty and fresh produce agreement before listing or selling products. The monthly sales report includes delivered, recorded-paid product orders and excludes delivery fees. AtudTA does not deduct a platform fee.
 
-Admin accounts are stored separately from regular users in the `atudta_admins` MongoDB collection. When upgrading a database with Admin records in `users`, run `node backend/scripts/migrate-admins.js` from the repository root. The migration preserves Admin login history in `atudta_admin_login_history` and removes a legacy Admin record from `users` only after verifying its copy.
+After an order is delivered, its customer can submit one 1-to-5-star rating per store represented in that order and one optional rider rating. Store and rider ratings, with optional comments, are saved with the order and can only be submitted by that order's customer.
 
-The `node backend/scripts/create-admin.js` script creates or promotes the configured Super Admin in `atudta_admins`. Set `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_CONTACT_NUMBER`, and `ADMIN_PASSWORD` in `backend/.env`; never commit that file.
+Admin accounts are stored in the `atudta_admins` collection; customer, vendor, and rider accounts remain in `users`. Each Admin has the system role `Admin`, an editable position title (such as Backend Developer), and a separate `adminLevel` that controls permissions. On an existing database, run `node backend/scripts/migrate-admins.js` once to move legacy Admin records safely. The migration keeps source records until all copies are verified; if the same name, email, and contact already exist in `atudta_admins`, that existing Admin account and password are retained.
 
 ## Delete behavior
 

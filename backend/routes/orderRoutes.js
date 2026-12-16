@@ -6,6 +6,7 @@ const Product = require('../models/product');
 const Payment = require('../models/payment');
 const Delivery = require('../models/delivery');
 const { requireSession } = require('../middleware/sessionAuth');
+const { isVendorAgreementAccepted } = require('../utils/vendorAgreement');
 
 const router = express.Router();
 const DELIVERY_FEE = 58;
@@ -74,6 +75,18 @@ function toClientOrder(order) {
             reason: order.unsuccessfulDeliveryReport.reason,
             reportedAt: order.unsuccessfulDeliveryReport.reportedAt
         } : null,
+        courierReview: order.courierReview ? {
+            rating: order.courierReview.rating,
+            comment: order.courierReview.comment,
+            reviewedAt: order.courierReview.reviewedAt
+        } : null,
+        storeReviews: (order.storeReviews || []).map(review => ({
+            businessId: review.businessId,
+            storeName: review.storeName,
+            rating: review.rating,
+            comment: review.comment,
+            reviewedAt: review.reviewedAt
+        })),
         timestamp: order.createdAt
     };
 }
@@ -147,7 +160,7 @@ router.post('/place', requireSession, async (req, res) => {
                 { _id: productId, deletedAt: null, stock: { $gte: quantity }, inStock: true },
                 { $inc: { stock: -quantity } },
                 { new: false, runValidators: true }
-            ).populate('vendorID', 'stallName stallNumber');
+            ).populate('vendorID', 'stallName stallNumber vendorAgreementVersion vendorAgreementAcceptedAt');
 
             if (!product) {
                 const error = new Error('A product is out of stock or no longer has enough quantity.');
@@ -157,6 +170,11 @@ router.post('/place', requireSession, async (req, res) => {
             reservations.push({ productID: product._id, quantity });
             if (!product.vendorID) {
                 throw new Error(`The vendor for product ${productId} could not be found.`);
+            }
+            if (!isVendorAgreementAccepted(product.vendorID)) {
+                const error = new Error('This product’s vendor has not accepted the fresh produce agreement.');
+                error.status = 403;
+                throw error;
             }
             if (product.stockUnit === 'piece' && !Number.isInteger(quantity)) {
                 const error = new Error('Piece quantities must be whole numbers.');
@@ -381,6 +399,138 @@ router.post('/:id/report-unsuccessful-delivery', requireSession, async (req, res
     } catch (error) {
         console.error('Could not submit unsuccessful delivery report:', error);
         return res.status(500).json({ error: 'Could not submit your delivery report.' });
+    }
+});
+
+router.post('/:id/rider-review', requireSession, async (req, res) => {
+    if (req.authUser.role !== 'Customer') {
+        return res.status(403).json({ error: 'Only customers can review a rider.' });
+    }
+    if (!mongoose.isValidObjectId(req.params.id)) {
+        return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+
+    const rating = req.body?.rating;
+    const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim() : '';
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5 || comment.length > 1000) {
+        return res.status(400).json({ error: 'Choose a rating from 1 to 5; an optional comment may be up to 1000 characters.' });
+    }
+
+    try {
+        const order = await Order.findOneAndUpdate(
+            {
+                _id: req.params.id,
+                customerID: req.authUser._id,
+                orderStatus: 'Delivered',
+                courierID: { $ne: null },
+                courierReview: null
+            },
+            {
+                $set: {
+                    courierReview: {
+                        customerID: req.authUser._id,
+                        rating,
+                        comment,
+                        reviewedAt: new Date()
+                    }
+                }
+            },
+            { new: true, runValidators: true }
+        );
+        if (!order) {
+            const existingOrder = await Order.findOne({
+                _id: req.params.id,
+                customerID: req.authUser._id
+            }).select('orderStatus courierID courierReview').lean();
+            if (!existingOrder) {
+                return res.status(404).json({ error: 'Order not found.' });
+            }
+            if (existingOrder.courierReview) {
+                return res.status(409).json({ error: 'You have already reviewed the rider for this order.' });
+            }
+            return res.status(409).json({ error: 'You can review the assigned rider after the order is delivered.' });
+        }
+
+        return res.status(201).json({
+            message: 'Your rider review has been submitted.',
+            order: toClientOrder(order)
+        });
+    } catch (error) {
+        console.error('Could not submit rider review:', error);
+        return res.status(500).json({ error: 'Could not submit your rider review.' });
+    }
+});
+
+router.post('/:id/store-review', requireSession, async (req, res) => {
+    if (req.authUser.role !== 'Customer') {
+        return res.status(403).json({ error: 'Only customers can review a store.' });
+    }
+    if (!mongoose.isValidObjectId(req.params.id)) {
+        return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+
+    const businessId = typeof req.body?.businessId === 'string' ? req.body.businessId.trim() : '';
+    const rating = req.body?.rating;
+    const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim() : '';
+    if (!businessId || businessId.length > 200 ||
+        !Number.isInteger(rating) || rating < 1 || rating > 5 || comment.length > 1000) {
+        return res.status(400).json({ error: 'Choose a store rating from 1 to 5; an optional comment may be up to 1000 characters.' });
+    }
+
+    try {
+        const existingOrder = await Order.findOne({
+            _id: req.params.id,
+            customerID: req.authUser._id
+        }).lean();
+        if (!existingOrder) {
+            return res.status(404).json({ error: 'Order not found.' });
+        }
+        if (existingOrder.orderStatus !== 'Delivered') {
+            return res.status(409).json({ error: 'You can review a store after the order is delivered.' });
+        }
+
+        const storeItem = (existingOrder.items || []).find(item =>
+            (item.businessId || `vendor:${item.vendorID}`) === businessId
+        );
+        if (!storeItem) {
+            return res.status(400).json({ error: 'You can only review a store included in this order.' });
+        }
+        if ((existingOrder.storeReviews || []).some(review => review.businessId === businessId)) {
+            return res.status(409).json({ error: 'You have already reviewed this store for this order.' });
+        }
+
+        const order = await Order.findOneAndUpdate(
+            {
+                _id: existingOrder._id,
+                customerID: req.authUser._id,
+                orderStatus: 'Delivered',
+                'storeReviews.businessId': { $ne: businessId }
+            },
+            {
+                $push: {
+                    storeReviews: {
+                        customerID: req.authUser._id,
+                        businessId,
+                        storeName: storeItem.vendorName || 'Store',
+                        rating,
+                        comment,
+                        reviewedAt: new Date()
+                    }
+                }
+            },
+            { new: true, runValidators: true }
+        );
+        if (!order) {
+            return res.status(409).json({ error: 'You have already reviewed this store for this order.' });
+        }
+
+        return res.status(201).json({
+            message: 'Your store review has been submitted.',
+            order: toClientOrder(order)
+        });
+    } catch (error) {
+        console.error('Could not submit store review:', error);
+        return res.status(500).json({ error: 'Could not submit your store review.' });
     }
 });
 

@@ -3,13 +3,9 @@
         // ==========================================
         
         const localFrontendHosts = ["localhost", "127.0.0.1"];
-        const usesLocalBackend = localFrontendHosts.includes(window.location.hostname) ||
-            window.location.port === "5000";
-        const API_BASE_URL = usesLocalBackend
-            ? window.location.port === "5000"
-                ? window.location.origin
-                : `${window.location.protocol}//${window.location.hostname}:5000`
-            : "https://final-project-webmates-bsis2a-v2g3.onrender.com";
+        const API_BASE_URL = window.location.protocol === "file:" || localFrontendHosts.includes(window.location.hostname)
+            ? "http://localhost:5000"
+            : "https://final-project-webmates-bsis2a-l8zw.onrender.com";
         const initialProducts = [];
         const removedProductIds = new Set(["P1", "P2", "P3", "P4"]);
 
@@ -27,10 +23,15 @@
         let selectedCartProductIds = new Set();
         
         let currentUser = null;
+        let currentVendorAgreementVersion = null;
+        let vendorAgreementAccepted = false;
         let selectedCategory = "All";
         let isRiderDuty = true;
         let riderCurrentLocation = null;
         let riderLocationRequestPending = false;
+        const riderDeliveryProofFiles = new Map();
+        const customerReturnProofFiles = new Map();
+        let selectedReviewImageData = "";
         let selectedProductId = null;
 
         function getCartStorageKey(userId) {
@@ -130,6 +131,305 @@
                 throw new Error("The server returned an invalid review list.");
             }
             reviews = loadedReviews;
+        }
+
+        function renderAdminUserRows(accounts, emptyMessage) {
+            return accounts.length
+                ? accounts.map(user => {
+                    const suspended = Boolean(user.deletedAt);
+                    const accountType = user.accountType === "admin" ? "admin" : "user";
+                    const creatorId = String(user.createdBy?._id || user.createdBy || "");
+                    const canManage = user.role !== "Admin" || (
+                        currentUser.adminLevel === "super_admin" &&
+                        user.adminLevel === "sub_admin" &&
+                        creatorId === currentUser.id
+                    );
+                    const action = canManage
+                        ? `<button type="button" onclick="setAdminUserSuspended('${escapeHTML(user.id)}', ${!suspended}, '${accountType}')"
+                            class="rounded-lg px-3 py-1.5 text-xs font-bold ${suspended ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}">
+                            ${suspended ? "Restore" : "Suspend"}
+                        </button>`
+                        : "—";
+                    const roleLabel = user.role === "Admin"
+                        ? `${user.adminTitle || "Admin"} (${user.adminLevel === "super_admin" ? "Super Admin" : "Admin User"})`
+                        : user.role;
+                    return `<tr>
+                        <td class="px-4 py-3 font-semibold text-slate-800">${escapeHTML(user.name)}</td>
+                        <td class="px-4 py-3 text-slate-600">${escapeHTML(user.email)}</td>
+                        <td class="px-4 py-3 text-slate-600">${escapeHTML(roleLabel)}</td>
+                        <td class="px-4 py-3"><span class="rounded-full px-2 py-1 text-xs font-bold ${suspended ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-700"}">${suspended ? "Suspended" : "Active"}</span></td>
+                        <td class="px-4 py-3 text-right">${action}</td>
+                    </tr>`;
+                }).join("")
+                : `<tr><td colspan="5" class="px-4 py-8 text-center text-slate-500">${escapeHTML(emptyMessage)}</td></tr>`;
+        }
+
+        async function loadAdminDashboard() {
+            const usersTable = document.getElementById("adminUsersTableBody");
+            const adminAccountsTable = document.getElementById("adminAccountsTableBody");
+            const adminManagementSection = document.getElementById("adminManagementSection");
+            const loadingRow = '<tr><td colspan="5" class="px-4 py-8 text-center text-slate-500">Loading accounts...</td></tr>';
+            if (usersTable) {
+                usersTable.innerHTML = loadingRow;
+            }
+            if (adminAccountsTable) {
+                adminAccountsTable.innerHTML = loadingRow;
+            }
+
+            try {
+                const [dashboard, accountRecords] = await Promise.all([
+                    apiRequest("/api/admin/dashboard"),
+                    apiRequest("/api/admin/users")
+                ]);
+                if (!Array.isArray(accountRecords)) {
+                    throw new Error("The server returned an invalid account list.");
+                }
+
+                const isSuperAdmin = dashboard.currentAdminLevel === "super_admin";
+                const createAdminFormToggle = document.getElementById("createAdminFormToggle");
+                if (adminManagementSection) {
+                    adminManagementSection.classList.toggle("hidden", !isSuperAdmin);
+                }
+                if (!isSuperAdmin) {
+                    toggleAdminManagementModal(false);
+                }
+                if (createAdminFormToggle) {
+                    if (!isSuperAdmin) {
+                        toggleCreateAdminModal(false);
+                    }
+                    createAdminFormToggle.classList.toggle("hidden", !isSuperAdmin);
+                }
+                document.getElementById("adminCustomers").textContent = dashboard.users.customers;
+                document.getElementById("adminVendors").textContent = dashboard.users.vendors;
+                document.getElementById("adminRiders").textContent = dashboard.users.riders;
+                document.getElementById("adminProducts").textContent = dashboard.products;
+                document.getElementById("adminOrders").textContent = dashboard.orders;
+                document.getElementById("adminDeliveries").textContent = dashboard.deliveries;
+
+                const regularUsers = accountRecords.filter(user => user.role !== "Admin");
+                const adminAccounts = accountRecords.filter(user => user.role === "Admin");
+                if (usersTable) {
+                    usersTable.innerHTML = renderAdminUserRows(regularUsers, "No customer, vendor, or rider accounts found.");
+                }
+                if (adminAccountsTable) {
+                    adminAccountsTable.innerHTML = renderAdminUserRows(adminAccounts, "No Admin accounts found.");
+                }
+            } catch (error) {
+                console.error("Could not load admin data from MongoDB.", error);
+                const errorRow = `<tr><td colspan="5" class="px-4 py-8 text-center text-rose-600">${escapeHTML(error.message || "Could not load accounts.")}</td></tr>`;
+                if (usersTable) {
+                    usersTable.innerHTML = errorRow;
+                }
+                if (adminAccountsTable) {
+                    adminAccountsTable.innerHTML = errorRow;
+                }
+                showToast(error.message || "Could not load admin data.", "error");
+            }
+        }
+
+        function toggleAdminManagementModal(open) {
+            const modal = document.getElementById("adminManagementModal");
+            const toggleButton = document.getElementById("adminManagementToggle");
+            if (!modal) {
+                return;
+            }
+
+            modal.classList.toggle("hidden", !open);
+            modal.classList.toggle("flex", open);
+            if (toggleButton) {
+                toggleButton.setAttribute("aria-expanded", String(open));
+            }
+            if (open) {
+                modal.querySelector('button[aria-label="Close Admin Management"]').focus();
+            } else if (toggleButton && !toggleButton.closest("section").classList.contains("hidden")) {
+                toggleButton.focus();
+            }
+        }
+
+        function toggleCreateAdminModal(open) {
+            const modal = document.getElementById("createAdminModal");
+            const toggleButton = document.getElementById("createAdminFormToggle");
+            if (!modal) {
+                return;
+            }
+
+            modal.classList.toggle("hidden", !open);
+            modal.classList.toggle("flex", open);
+            if (toggleButton) {
+                toggleButton.setAttribute("aria-expanded", String(open));
+                toggleButton.textContent = "Add another admin";
+            }
+            if (open) {
+                document.getElementById("adminName").focus();
+            } else if (toggleButton && !toggleButton.classList.contains("hidden")) {
+                toggleButton.focus();
+            }
+        }
+
+        async function createAdminUser(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const submitButton = form.querySelector('button[type="submit"]');
+            const account = {
+                name: capitalizeFirstLetter(document.getElementById("adminName").value.trim()),
+                email: document.getElementById("adminEmail").value.trim(),
+                adminTitle: document.getElementById("adminTitle").value.trim(),
+                password: document.getElementById("adminPassword").value,
+                contactNumber: document.getElementById("adminContact").value.trim(),
+                address: document.getElementById("adminAddress").value.trim()
+            };
+
+            submitButton.disabled = true;
+            try {
+                const result = await apiRequest("/api/admin/users", {
+                    method: "POST",
+                    body: JSON.stringify(account)
+                });
+                form.reset();
+                toggleCreateAdminModal(false);
+                showToast(result.message || "Admin account created.");
+                await loadAdminDashboard();
+            } catch (error) {
+                console.error("Could not create Admin account.", error);
+                showToast(error.message || "Could not create the Admin account.", "error");
+            } finally {
+                submitButton.disabled = false;
+            }
+        }
+
+        const adminRecordColumns = {
+            riders: [
+                { label: "Name", value: rider => rider.name },
+                { label: "Email", value: rider => rider.email },
+                { label: "Contact", value: rider => rider.contactNumber },
+                { label: "License", value: rider => rider.licenseNumber || "—" },
+                { label: "Completed deliveries", value: rider => rider.completedDeliveries },
+                { label: "Average rating", value: rider => rider.averageRating === null ? "Not rated" : `${rider.averageRating.toFixed(1)} / 5 (${rider.ratingCount})` },
+                { label: "Delivery reports", value: rider => rider.reportCount },
+                {
+                    label: "Latest report details",
+                    value: rider => (rider.reportDetails || [])
+                        .map(report => `Order ${report.orderNumber} (${new Date(report.reportedAt).toLocaleDateString()}): ${report.reason}`)
+                        .join(" | ") || "—"
+                },
+                { label: "Performance", value: rider => rider.performanceNeedsReview ? "Needs review" : "No concerns" },
+                { label: "Status", value: rider => rider.deletedAt ? "Suspended" : "Active" },
+                {
+                    label: "Action",
+                    render: rider => `<button type="button" onclick="setAdminUserSuspended('${escapeHTML(rider._id)}', ${!rider.deletedAt}, 'user')"
+                        class="rounded-lg px-3 py-1.5 text-xs font-bold ${rider.deletedAt ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}">
+                        ${rider.deletedAt ? "Restore" : "Suspend"}
+                    </button>`
+                }
+            ],
+            customers: [
+                { label: "Name", value: customer => customer.name },
+                { label: "Email", value: customer => customer.email },
+                { label: "Contact", value: customer => customer.contactNumber },
+                { label: "Status", value: customer => customer.deletedAt ? "Suspended" : "Active" }
+            ],
+            vendors: [
+                { label: "Name", value: vendor => vendor.name },
+                { label: "Email", value: vendor => vendor.email },
+                { label: "Contact", value: vendor => vendor.contactNumber },
+                { label: "Stall", value: vendor => vendor.stallName || "—" },
+                { label: "Business role", value: vendor => vendor.businessRole || "—" },
+                { label: "Fresh produce agreement", value: vendor => vendor.earnings?.agreementAccepted ? "Accepted" : "Pending" },
+                { label: "Sales period", value: vendor => vendor.earnings?.period || "—" },
+                { label: "Monthly sales", value: vendor => `₱${Number(vendor.earnings?.eligibleProductSubtotal || 0).toFixed(2)}` },
+                { label: "Paid orders", value: vendor => vendor.earnings?.eligibleOrderCount || 0 },
+                { label: "Status", value: vendor => vendor.deletedAt ? "Suspended" : "Active" }
+            ],
+            products: [
+                { label: "Product", value: product => product.productName },
+                { label: "Vendor", value: product => product.vendorID?.name || "—" },
+                { label: "Category", value: product => product.category },
+                { label: "Price", value: product => `₱${Number(product.price).toFixed(2)}` },
+                { label: "Stock", value: product => `${product.stock} ${product.stockUnit}` },
+                { label: "Status", value: product => product.deletedAt ? "Deleted" : product.inStock ? "In stock" : "Out of stock" }
+            ],
+            orders: [
+                { label: "Order #", value: order => order.orderNumber },
+                { label: "Customer", value: order => order.customerName },
+                { label: "Items", value: order => (order.items || []).map(item => `${item.productName} × ${item.quantity} ${item.stockUnit}`).join(", ") },
+                { label: "Total", value: order => `₱${Number(order.totalAmount).toFixed(2)}` },
+                { label: "Payment", value: order => `${order.paymentMethod} (${order.paymentStatus})` },
+                { label: "Status", value: order => order.orderStatus }
+            ],
+            deliveries: [
+                { label: "Order #", value: delivery => delivery.orderID?.orderNumber || "—" },
+                { label: "Rider", value: delivery => delivery.courierID?.name || delivery.courierName || "Unassigned" },
+                { label: "Status", value: delivery => delivery.deliveryStatus },
+                { label: "Estimated", value: delivery => delivery.estimatedDeliveryDate ? new Date(delivery.estimatedDeliveryDate).toLocaleString() : "—" },
+                { label: "Picked up", value: delivery => delivery.pickupAt ? new Date(delivery.pickupAt).toLocaleString() : "—" },
+                { label: "Delivered", value: delivery => delivery.deliveredAt ? new Date(delivery.deliveredAt).toLocaleString() : "—" }
+            ]
+        };
+        const adminRecordTitles = {
+            riders: "Rider Accounts",
+            customers: "Customer Accounts",
+            vendors: "Vendor Accounts",
+            products: "Product Inventory",
+            orders: "Orders",
+            deliveries: "Delivery Records"
+        };
+
+        async function showAdminRecords(type) {
+            const columns = adminRecordColumns[type];
+            if (!columns) {
+                return;
+            }
+
+            const modal = document.getElementById("adminRecordsModal");
+            const title = document.getElementById("adminRecordsTitle");
+            const content = document.getElementById("adminRecordsContent");
+            title.textContent = adminRecordTitles[type];
+            content.innerHTML = '<p class="py-8 text-center text-slate-500">Loading records...</p>';
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+
+            try {
+                const records = await apiRequest(`/api/admin/records/${type}`);
+                if (!Array.isArray(records)) {
+                    throw new Error("The server returned an invalid records list.");
+                }
+                content.innerHTML = records.length
+                    ? `<div class="overflow-x-auto"><table class="w-full min-w-max text-left text-sm">
+                        <thead class="bg-slate-50 text-xs font-bold uppercase text-slate-600"><tr>
+                            ${columns.map(column => `<th class="px-4 py-3">${escapeHTML(column.label)}</th>`).join("")}
+                        </tr></thead>
+                        <tbody class="divide-y divide-slate-100">
+                            ${records.map(record => `<tr>${columns.map(column => `<td class="max-w-sm px-4 py-3 text-slate-700">${column.render ? column.render(record) : escapeHTML(column.value(record))}</td>`).join("")}</tr>`).join("")}
+                        </tbody>
+                    </table></div>`
+                    : '<p class="py-8 text-center text-slate-500">No records found.</p>';
+            } catch (error) {
+                console.error(`Could not load admin ${type}.`, error);
+                content.innerHTML = `<p class="py-8 text-center text-rose-600">${escapeHTML(error.message || `Could not load ${type}.`)}</p>`;
+            }
+        }
+
+        function closeAdminRecords() {
+            const modal = document.getElementById("adminRecordsModal");
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+        }
+
+        async function setAdminUserSuspended(userId, suspended, accountType) {
+            try {
+                await apiRequest(`/api/admin/users/${encodeURIComponent(userId)}/status`, {
+                    method: "PATCH",
+                    body: JSON.stringify({ suspended, accountType })
+                });
+                showToast(suspended ? "Account suspended." : "Account restored.");
+                await loadAdminDashboard();
+                if (document.getElementById("adminRecordsTitle")?.textContent === adminRecordTitles.riders) {
+                    await showAdminRecords("riders");
+                }
+            } catch (error) {
+                console.error("Could not update account status.", error);
+                showToast(error.message || "Could not update account status.", "error");
+            }
         }
 
         // Sound Effects via Web Audio API
@@ -336,12 +636,7 @@
         // ==========================================
         // PAGE & AUTHENTICATION NAVIGATION LOGIC
         // ==========================================
-        const rolePages = {
-            Admin: "admin.html",
-            Vendor: "vendor.html",
-            Customer: "products.html",
-            Rider: "rider.html"
-        };
+        const rolePages = { Vendor: "vendor.html", Customer: "products.html", Rider: "rider.html", Admin: "admin.html" };
         const pageRoutes = {
             loginPage: "login.html",
             signupPage: "signup.html",
@@ -414,6 +709,24 @@
             updateSignupRoleFields();
         }
 
+        function capitalizeFirstLetter(value) {
+            return value.replace(/^(\s*)(\p{L})/u, (_, whitespace, firstLetter) => whitespace + firstLetter.toLocaleUpperCase());
+        }
+
+        ["signupFirstName", "signupMiddleName", "signupLastName", "adminName"].forEach(id => {
+            const input = document.getElementById(id);
+            input?.addEventListener("input", function() {
+                const cursor = this.selectionStart;
+                const capitalized = capitalizeFirstLetter(this.value);
+                if (this.value !== capitalized) {
+                    this.value = capitalized;
+                    if (cursor !== null) {
+                        this.setSelectionRange(cursor, cursor);
+                    }
+                }
+            });
+        });
+
         document.getElementById("signupEmail")?.addEventListener("input", function() {
             this.value = this.value.trim().toLowerCase();
         });
@@ -468,7 +781,8 @@
             container.replaceChildren();
             if (currentUser) {
                 const customerPage = document.getElementById("customerPage");
-                if (currentUser.role === "Customer" && customerPage) {
+                if (currentUser.role === "Customer" && customerPage &&
+                    document.getElementById("customerCatalogLayout")) {
                     const sidebarToggle = document.createElement("button");
                     sidebarToggle.id = "customerSidebarToggle";
                     sidebarToggle.type = "button";
@@ -572,31 +886,22 @@
             settingsHome.append(
                 createSettingsMenuItem("My Profile", "View or update your profile details", "fa-solid fa-user", () => toggleProfileModal(true)),
                 createSettingsMenuItem("Privacy and Policy", "Learn how account and order data is handled", "fa-solid fa-shield-halved", () => showSettingsView("settingsPrivacy")),
+                ...(currentUser.role === "Vendor" ? [
+                    createSettingsMenuItem(
+                        "Fresh Produce Agreement",
+                        "Review product honesty and freshness terms",
+                        "fa-solid fa-file-contract",
+                        () => openVendorAgreementSettings()
+                    ),
+                    createSettingsMenuItem(
+                        "Monthly Sales",
+                        "View completed and paid product sales",
+                        "fa-solid fa-chart-line",
+                        () => openVendorSalesSettings()
+                    )
+                ] : []),
                 createSettingsMenuItem("Account deletion", "Delete your account and sign out", "fa-solid fa-user-slash", event => deleteAccount(event), "border-rose-200 hover:border-rose-300 hover:bg-rose-50")
             );
-
-            const adminUsersView = document.createElement("section");
-            adminUsersView.id = "settingsAdminUsers";
-            adminUsersView.className = "hidden space-y-4";
-            const adminUsersBackButton = document.createElement("button");
-            adminUsersBackButton.type = "button";
-            adminUsersBackButton.className = "mb-2 text-sm font-semibold text-emerald-700 hover:text-emerald-800";
-            adminUsersBackButton.textContent = "← Settings";
-            adminUsersBackButton.addEventListener("click", () => showSettingsView("settingsHome"));
-            const adminUsersTitle = document.createElement("h2");
-            adminUsersTitle.className = "text-2xl font-bold text-sage-800";
-            adminUsersTitle.textContent = "Admin Users";
-            const createAdminForm = document.getElementById("createAdminForm");
-            if (currentUser?.role === "Admin" && currentUser.adminLevel === "super_admin" && createAdminForm) {
-                settingsHome.appendChild(createSettingsMenuItem(
-                    "Admin Users",
-                    "Create another Admin account",
-                    "fa-solid fa-user-shield",
-                    () => showSettingsView("settingsAdminUsers")
-                ));
-                createAdminForm.classList.remove("hidden");
-                adminUsersView.append(adminUsersBackButton, adminUsersTitle, createAdminForm);
-            }
 
             const privacyView = document.createElement("section");
             privacyView.id = "settingsPrivacy";
@@ -617,6 +922,7 @@
             [
                 "Account details such as your name, email, contact number, address, and role are used to identify your account and support orders and deliveries.",
                 "Vendor stall information, product listings, orders, payments, deliveries, and reviews are stored in the platform database to operate marketplace features.",
+                "Vendor agreement acceptance and delivered, paid order totals are recorded to provide the monthly sales report.",
                 "Your profile details can be reviewed and updated from Settings. Do not share your password with others.",
                 "If you delete your account, it is marked as deleted in the database, your active sessions are revoked, and you can no longer sign in. Existing marketplace records may remain for operational history."
             ].forEach(text => {
@@ -626,6 +932,48 @@
             });
             privacyView.append(backButton, privacyTitle, privacyIntro, privacyList);
 
+            const vendorAgreementView = document.createElement("section");
+            vendorAgreementView.id = "settingsVendorAgreement";
+            vendorAgreementView.className = "hidden space-y-4";
+            vendorAgreementView.innerHTML = `
+                <button type="button" class="mb-2 text-sm font-semibold text-emerald-700 hover:text-emerald-800">← Settings</button>
+                <h2 class="text-2xl font-bold text-sage-800">Fresh Produce &amp; Honest Listings Agreement</h2>
+                <p class="text-sm leading-6 text-slate-600">Please review each term. These standards help customers know what to expect from products listed on AtudTA.</p>
+                <ol id="vendorAgreementTerms" class="list-decimal space-y-3 rounded-xl border border-emerald-100 bg-emerald-50 p-5 pl-10 text-sm leading-6 text-slate-700">
+                    <li>Loading agreement terms...</li>
+                </ol>
+                <p id="vendorAgreementStatus" class="text-sm font-semibold text-slate-700" aria-live="polite">Loading agreement status...</p>
+                <div id="vendorAgreementAcceptanceControls" class="space-y-3 rounded-xl border border-slate-200 p-4">
+                    <label class="flex items-start gap-2 text-sm leading-6 text-slate-700">
+                        <input id="vendorAgreementConfirmation" type="checkbox" class="mt-1 accent-emerald-600">
+                        <span>I have read and agree to these fresh produce and honest listing terms.</span>
+                    </label>
+                    <button id="vendorAgreementAcceptButton" type="button" disabled class="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300">
+                        Accept agreement
+                    </button>
+                </div>
+            `;
+            vendorAgreementView.querySelector("button").addEventListener("click", () => showSettingsView("settingsHome"));
+            vendorAgreementView.querySelector("#vendorAgreementConfirmation").addEventListener("change", event => {
+                vendorAgreementView.querySelector("#vendorAgreementAcceptButton").disabled = !event.currentTarget.checked;
+            });
+            vendorAgreementView.querySelector("#vendorAgreementAcceptButton").addEventListener("click", acceptVendorAgreement);
+
+            const vendorSalesView = document.createElement("section");
+            vendorSalesView.id = "settingsVendorSales";
+            vendorSalesView.className = "hidden space-y-4";
+            vendorSalesView.innerHTML = `
+                <button type="button" class="mb-2 text-sm font-semibold text-emerald-700 hover:text-emerald-800">← Settings</button>
+                <h2 class="text-2xl font-bold text-sage-800">Monthly Sales</h2>
+                <p class="text-sm leading-6 text-slate-600">Sales include delivered, paid product orders for this calendar month. Delivery fees are excluded; AtudTA does not deduct a platform fee.</p>
+                <section class="grid grid-cols-1 gap-3 sm:grid-cols-2" aria-label="Monthly vendor sales">
+                    <article class="rounded-xl border border-slate-200 p-4"><p id="vendorSalesPeriod" class="text-xs font-bold uppercase text-slate-500">This month</p><p id="vendorMonthlySales" class="mt-1 text-xl font-extrabold text-emerald-700">₱0.00</p><p class="text-xs text-slate-500">Paid product sales</p></article>
+                    <article class="rounded-xl border border-slate-200 p-4"><p class="text-xs font-bold uppercase text-slate-500">Completed, paid orders</p><p id="vendorPaidOrders" class="mt-1 text-xl font-extrabold text-sky-700">0</p><p class="text-xs text-slate-500">Orders delivered this month</p></article>
+                </section>
+                <p id="vendorSalesStatus" class="text-sm font-semibold text-slate-700" aria-live="polite">Loading sales...</p>
+            `;
+            vendorSalesView.querySelector("button").addEventListener("click", () => showSettingsView("settingsHome"));
+
             const profileBackButton = document.createElement("button");
             profileBackButton.type = "button";
             profileBackButton.className = "mb-2 text-sm font-semibold text-emerald-700 hover:text-emerald-800";
@@ -633,17 +981,26 @@
             profileBackButton.addEventListener("click", () => showSettingsView("settingsHome"));
             profileView.insertBefore(profileBackButton, profileView.firstChild);
 
-            modalContent.append(settingsHome, privacyView, profileView, adminUsersView);
+            modalContent.append(settingsHome, privacyView, profileView, vendorAgreementView, vendorSalesView);
         }
 
         function showSettingsView(viewId) {
             ensureSettingsInterface();
-            ["settingsHome", "settingsPrivacy", "profileDetailsView", "settingsAdminUsers"].forEach(id => {
-                const view = document.getElementById(id);
-                if (view) {
-                    view.classList.toggle("hidden", id !== viewId);
-                }
+            ["settingsHome", "settingsPrivacy", "profileDetailsView", "settingsVendorAgreement", "settingsVendorSales"].forEach(id => {
+                document.getElementById(id).classList.toggle("hidden", id !== viewId);
             });
+        }
+
+        function openVendorAgreementSettings() {
+            toggleSettingsModal(true);
+            showSettingsView("settingsVendorAgreement");
+            void loadVendorAgreementSettings();
+        }
+
+        function openVendorSalesSettings() {
+            toggleSettingsModal(true);
+            showSettingsView("settingsVendorSales");
+            void loadVendorSalesSettings();
         }
 
         function toggleSettingsModal(open) {
@@ -659,6 +1016,107 @@
                 showSettingsView("settingsHome");
             }
             modal.classList.toggle("hidden", !open);
+        }
+
+        function updateVendorAgreementState(agreement) {
+            currentVendorAgreementVersion = agreement.version;
+            vendorAgreementAccepted = agreement.accepted;
+            document.getElementById("vendorAgreementNotice")
+                ?.classList.toggle("hidden", vendorAgreementAccepted);
+        }
+
+        async function loadVendorAgreementStatus() {
+            try {
+                const result = await apiRequest("/api/vendor/earnings");
+                updateVendorAgreementState(result.agreement);
+            } catch (error) {
+                console.error("Could not load vendor agreement status.", error);
+                showToast(error.message || "Could not load vendor agreement status.", "error");
+            }
+        }
+
+        async function loadVendorAgreementSettings() {
+            try {
+                const result = await apiRequest("/api/vendor/earnings");
+                const { agreement } = result;
+                updateVendorAgreementState(agreement);
+                if (!Array.isArray(agreement.terms)) {
+                    throw new Error("Agreement terms are unavailable. Reload Settings and try again.");
+                }
+                const termsList = document.getElementById("vendorAgreementTerms");
+                termsList.replaceChildren();
+                agreement.terms.forEach(term => {
+                    const item = document.createElement("li");
+                    item.className = "pl-1";
+                    const title = document.createElement("h3");
+                    title.className = "font-bold text-sage-800";
+                    title.textContent = term.title;
+                    const description = document.createElement("p");
+                    description.className = "mt-1";
+                    description.textContent = term.description;
+                    item.append(title, description);
+                    termsList.appendChild(item);
+                });
+                document.getElementById("vendorAgreementStatus").textContent = agreement.accepted
+                    ? `Fresh produce agreement accepted on ${new Date(agreement.acceptedAt).toLocaleString()}.`
+                    : "Agreement not accepted. Accept it to list products and continue selling.";
+                document.getElementById("vendorAgreementAcceptanceControls").classList.toggle("hidden", agreement.accepted);
+                document.getElementById("vendorAgreementConfirmation").checked = false;
+                document.getElementById("vendorAgreementAcceptButton").disabled = true;
+            } catch (error) {
+                console.error("Could not load vendor agreement.", error);
+                document.getElementById("vendorAgreementStatus").textContent =
+                    error.message || "Could not load vendor agreement.";
+            }
+        }
+
+        async function loadVendorSalesSettings() {
+            try {
+                const result = await apiRequest("/api/vendor/earnings");
+                const { earnings } = result;
+                document.getElementById("vendorSalesPeriod").textContent = earnings.period;
+                document.getElementById("vendorMonthlySales").textContent =
+                    `₱${Number(earnings.eligibleProductSubtotal).toFixed(2)}`;
+                document.getElementById("vendorPaidOrders").textContent = String(earnings.eligibleOrderCount);
+                document.getElementById("vendorSalesStatus").textContent =
+                    "Sales count only orders delivered and marked as paid.";
+            } catch (error) {
+                console.error("Could not load vendor sales.", error);
+                document.getElementById("vendorSalesStatus").textContent =
+                    error.message || "Could not load vendor sales.";
+            }
+        }
+
+        async function acceptVendorAgreement() {
+            const confirmation = document.getElementById("vendorAgreementConfirmation");
+            const button = document.getElementById("vendorAgreementAcceptButton");
+            if (!confirmation.checked || !currentVendorAgreementVersion) {
+                return;
+            }
+
+            button.disabled = true;
+            try {
+                await apiRequest("/api/vendor/agreement/accept", {
+                    method: "POST",
+                    body: JSON.stringify({ version: currentVendorAgreementVersion })
+                });
+            } catch (error) {
+                console.error("Could not accept vendor agreement.", error);
+                button.disabled = !confirmation.checked;
+                showToast(error.message || "Could not accept the vendor agreement.", "error");
+                return;
+            }
+
+            showToast("Vendor agreement accepted.");
+            await loadVendorAgreementSettings();
+            try {
+                await loadProductsFromDatabase();
+                await loadOrdersFromDatabase();
+                renderAll();
+            } catch (error) {
+                console.error("Agreement was accepted, but vendor data could not be refreshed.", error);
+                showToast("Agreement accepted, but your product and order lists could not be refreshed.", "error");
+            }
         }
 
         function createProfileEditField(form, id, labelText, value, options = {}) {
@@ -730,7 +1188,8 @@
                 ["profileEditBusinessRole", "Role in the Business"],
                 ["profileEditBadgeNumber", "Badge Number"],
                 ["profileEditStallNumber", "Stall Number"],
-                ["profileEditStallName", "Stall Name"]
+                ["profileEditStallName", "Stall Name"],
+                ["profileEditBirNumber", "BIR Number"]
             ];
             vendorFields.forEach(([id, label]) => {
                 createProfileEditField(editor, id, label, "");
@@ -812,11 +1271,12 @@
             document.getElementById("profileEditBadgeNumber").value = currentUser.badgeNumber || "";
             document.getElementById("profileEditStallNumber").value = currentUser.stallNumber || "";
             document.getElementById("profileEditStallName").value = currentUser.stallName || "";
+            document.getElementById("profileEditBirNumber").value = currentUser.birNumber || "";
             document.getElementById("profileEditLicenseNumber").value = currentUser.licenseNumber || "";
 
             const isVendor = currentUser.role === "Vendor";
             const isRider = currentUser.role === "Rider";
-            ["profileEditBusinessRole", "profileEditBadgeNumber", "profileEditStallNumber", "profileEditStallName"]
+            ["profileEditBusinessRole", "profileEditBadgeNumber", "profileEditStallNumber", "profileEditStallName", "profileEditBirNumber"]
                 .forEach(id => {
                     const input = document.getElementById(id);
                     input.parentElement.classList.toggle("hidden", !isVendor);
@@ -858,7 +1318,8 @@
                     businessRole: document.getElementById("profileEditBusinessRole").value.trim(),
                     badgeNumber: document.getElementById("profileEditBadgeNumber").value.trim(),
                     stallNumber: document.getElementById("profileEditStallNumber").value.trim(),
-                    stallName: document.getElementById("profileEditStallName").value.trim()
+                    stallName: document.getElementById("profileEditStallName").value.trim(),
+                    birNumber: document.getElementById("profileEditBirNumber").value.trim()
                 });
             } else if (currentUser.role === "Rider") {
                 profileUpdates.licenseNumber = document.getElementById("profileEditLicenseNumber").value.trim();
@@ -937,6 +1398,7 @@
                     addProfileDetail("Badge Number", currentUser.badgeNumber);
                     addProfileDetail("Stall Number", currentUser.stallNumber);
                     addProfileDetail("Stall Name", currentUser.stallName);
+                    addProfileDetail("BIR Number", currentUser.birNumber);
                 } else if (currentUser.role === "Rider") {
                     addProfileDetail("Driver's License Number", currentUser.licenseNumber);
                 }
@@ -1142,9 +1604,15 @@
             e.preventDefault();
             const message = document.getElementById("signupMessage");
             const submitButton = e.currentTarget.querySelector('button[type="submit"]');
-            const firstName = document.getElementById("signupFirstName").value.trim();
-            const middleName = document.getElementById("signupMiddleName").value.trim();
-            const lastName = document.getElementById("signupLastName").value.trim();
+            const firstNameInput = document.getElementById("signupFirstName");
+            const middleNameInput = document.getElementById("signupMiddleName");
+            const lastNameInput = document.getElementById("signupLastName");
+            firstNameInput.value = capitalizeFirstLetter(firstNameInput.value);
+            middleNameInput.value = capitalizeFirstLetter(middleNameInput.value);
+            lastNameInput.value = capitalizeFirstLetter(lastNameInput.value);
+            const firstName = firstNameInput.value.trim();
+            const middleName = middleNameInput.value.trim();
+            const lastName = lastNameInput.value.trim();
             const name = [firstName, middleName, lastName].filter(Boolean).join(" ");
             const contact = document.getElementById("signupContact").value.trim();
             const birthdate = document.getElementById("signupBirthdate").value;
@@ -1180,15 +1648,16 @@
                         businessRole: document.getElementById("signupBusinessRole").value.trim(),
                         badgeNumber: document.getElementById("signupBadgeNumber").value.trim(),
                         stallNumber: document.getElementById("signupStallNumber").value.trim(),
-                        stallName: document.getElementById("signupStallName").value.trim()
+                        stallName: document.getElementById("signupStallName").value.trim(),
+                        birNumber: document.getElementById("signupBirNumber").value.trim()
                     }
                     : {
                         licenseNumber: document.getElementById("signupLicenseNumber").value.trim()
                     };
 
             if (role === "Vendor" &&
-                (!roleDetails.businessRole || !roleDetails.badgeNumber || !roleDetails.stallNumber || !roleDetails.stallName)) {
-                document.getElementById("signupMessage").textContent = "Complete your business role, badge number, stall number, and stall name.";
+                (!roleDetails.businessRole || !roleDetails.badgeNumber || !roleDetails.stallNumber || !roleDetails.stallName || !roleDetails.birNumber)) {
+                document.getElementById("signupMessage").textContent = "Complete your business role, badge number, stall number, stall name, and BIR number.";
                 return;
             }
             if (role === "Vendor" && !/^\d{3}-\d{3}-\d{3}$/.test(roleDetails.badgeNumber)) {
@@ -1276,6 +1745,8 @@
             selectedCartProductIds.clear();
             riderCurrentLocation = null;
             riderLocationRequestPending = false;
+            riderDeliveryProofFiles.clear();
+            clearReviewImageSelection();
             const locationButton = document.getElementById("riderLocationButton");
             if (locationButton) {
                 locationButton.disabled = false;
@@ -1312,6 +1783,18 @@
             button.setAttribute("aria-label", isOpening ? "Close customer menu" : "Open customer menu");
             button.title = isOpening ? "Close customer menu" : "Open customer menu";
             button.innerHTML = `<i class="fa-solid ${isOpening ? "fa-xmark" : "fa-bars"} text-xl" aria-hidden="true"></i>`;
+        }
+
+        function toggleCustomerSidebarSection(button) {
+            const content = document.getElementById(button.getAttribute("aria-controls"));
+            if (!content) {
+                return;
+            }
+
+            const isOpening = button.getAttribute("aria-expanded") !== "true";
+            content.classList.toggle("hidden", !isOpening);
+            button.setAttribute("aria-expanded", String(isOpening));
+            button.querySelector("[data-section-chevron]")?.classList.toggle("rotate-180", isOpening);
         }
 
         function filterCategory(cat) {
@@ -1372,10 +1855,15 @@
                         <span class="mt-2 inline-block text-xs font-semibold text-sage-700">View product details & customer reviews</span>
                     </button>
                     <div class="p-4 pt-0">
-                        <div class="grid grid-cols-2 gap-2">
-                            <button onclick="addToCart('${p.id}')" ${!isAvailable ? 'disabled' : ''} 
-                                class="col-span-2 py-2 bg-spink-400 hover:bg-spink-600 disabled:bg-slate-200 text-white font-bold rounded-xl text-sm transition">
-                                ${isAvailable ? 'Add to Cart' : 'Out of Stock'}
+                        <div class="flex items-stretch gap-2">
+                            <button type="button" onclick="addToCart('${p.id}')" ${!isAvailable ? 'disabled' : ''}
+                                aria-label="${isAvailable ? 'Add to cart' : 'Out of stock'}" title="${isAvailable ? 'Add to cart' : 'Out of stock'}"
+                                class="grid w-12 shrink-0 place-items-center rounded-xl bg-spink-400 text-2xl transition hover:bg-spink-600 disabled:bg-slate-200 disabled:opacity-60">
+                                <span aria-hidden="true">🛒</span>
+                            </button>
+                            <button type="button" onclick="buyProductNow('${p.id}')" ${!isAvailable ? 'disabled' : ''}
+                                class="flex-1 rounded-xl bg-emerald-600 py-3 text-base font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:bg-slate-200">
+                                <i class="fa-solid fa-bolt mr-1" aria-hidden="true"></i> ${isAvailable ? 'Buy Now' : 'Out of Stock'}
                             </button>
                         </div>
                     </div>
@@ -1416,9 +1904,45 @@
             showToast(`Added ${prod.name} to cart!`);
         }
 
+        function buyProductNow(prodId) {
+            const product = products.find(item => item.id === prodId);
+            if (!currentUser || currentUser.role !== "Customer") {
+                showToast("Log in as a customer before buying products.", "error");
+                return;
+            }
+            if (!product || !product.inStock) {
+                showToast("This product is no longer available.", "error");
+                renderCustomerProducts();
+                return;
+            }
+
+            const stock = getProductStock(product);
+            if (stock !== null && stock <= 0) {
+                showToast("This product is out of stock.", "error");
+                renderCustomerProducts();
+                return;
+            }
+
+            const quantity = stock !== null && stock < 1 ? stock : 1;
+            checkoutDraft = [{
+                productId: product.id,
+                name: product.name,
+                price: product.price,
+                quantity,
+                stockUnit: product.stockUnit || "piece",
+                vendorId: product.vendorId,
+                businessId: getProductBusinessId(product)
+            }];
+            sessionStorage.setItem("atudtaCheckoutDraft", JSON.stringify(checkoutDraft));
+            window.location.assign("payment.html");
+        }
+
         function updateCartUI() {
             saveCartForCurrentUser();
-            document.getElementById("cartBadgeCount").textContent = cart.length;
+            const cartBadge = document.getElementById("cartBadgeCount");
+            cartBadge.textContent = cart.length;
+            document.getElementById("customerBannerCartButton")
+                ?.setAttribute("aria-label", `View cart, ${cart.length} item${cart.length === 1 ? "" : "s"}`);
 
             const list = document.getElementById("cartItemsList");
             if (cart.length === 0) {
@@ -1777,6 +2301,11 @@
                     label: "Out for delivery",
                     description: "A rider is bringing your order to you.",
                     badgeClass: "bg-emerald-100 text-emerald-700"
+                },
+                "Unsuccessful Delivery": {
+                    label: "Delivery unsuccessful · Return required",
+                    description: "Your delivery could not be completed because you were unavailable. The rider must return the order to the seller.",
+                    badgeClass: "bg-rose-100 text-rose-700"
                 }
             };
             return statuses[status] || {
@@ -1784,6 +2313,79 @@
                 description: "Your order status has been updated.",
                 badgeClass: "bg-slate-100 text-slate-700"
             };
+        }
+
+        function getDeliveryFailureNotification(role, order) {
+            if (role === "Customer") {
+                return "Delivery unsuccessful: you were unavailable to receive your order. The rider must return it to the seller.";
+            }
+            if (role === "Vendor") {
+                return `Delivery unsuccessful for ${order.id}: the customer was unavailable. The rider must return the products to your stall.`;
+            }
+            return `Delivery unsuccessful for ${order.id}: the customer was unavailable. Return the products to the seller.`;
+        }
+
+        function escapeHTML(value) {
+            return String(value ?? "").replace(/[&<>"']/g, character => ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                '"': "&quot;",
+                "'": "&#39;"
+            })[character]);
+        }
+
+        function notifyNewDeliveryFailures(previousOrders) {
+            if (!currentUser) {
+                return;
+            }
+            const previousFailedIds = new Set(previousOrders
+                .filter(order => order.orderStatus === "Unsuccessful Delivery")
+                .map(order => order.databaseId));
+            orders
+                .filter(order => order.orderStatus === "Unsuccessful Delivery" &&
+                    !previousFailedIds.has(order.databaseId))
+                .forEach(order => showToast(getDeliveryFailureNotification(currentUser.role, order), "error"));
+        }
+
+        function getCustomerNonReceiptNotification(role, order) {
+            if (role === "Vendor") {
+                return `Customer reports they did not receive order ${order.id}, although it was marked ${order.orderStatus}.`;
+            }
+            return `Customer reports they did not receive order ${order.id}, although it was marked ${order.orderStatus}. Please follow up with the customer and vendor.`;
+        }
+
+        function notifyNewCustomerNonReceiptReports(previousOrders) {
+            if (!currentUser || !["Vendor", "Rider"].includes(currentUser.role)) {
+                return;
+            }
+            const previouslyReportedOrderIds = new Set(previousOrders
+                .filter(order => order.unsuccessfulDeliveryReport)
+                .map(order => order.databaseId));
+            orders
+                .filter(order => order.unsuccessfulDeliveryReport &&
+                    !previouslyReportedOrderIds.has(order.databaseId))
+                .forEach(order => showToast(getCustomerNonReceiptNotification(currentUser.role, order), "error"));
+        }
+
+        function notifyNewProductReturnRequests(previousOrders) {
+            if (!currentUser || currentUser.role !== "Vendor") {
+                return;
+            }
+            const previouslyPendingReturns = new Set(previousOrders.flatMap(order =>
+                getOrderItemsForCurrentVendorBusiness(order)
+                    .filter(item => item.returnRequest?.status === "Pending Vendor Approval")
+                    .map(item => `${order.databaseId}:${item.productId}`)
+            ));
+            orders.forEach(order => {
+                getOrderItemsForCurrentVendorBusiness(order)
+                    .filter(item => item.returnRequest?.status === "Pending Vendor Approval" &&
+                        !previouslyPendingReturns.has(`${order.databaseId}:${item.productId}`))
+                    .forEach(item => showToast(
+                        `Customer requested a return for ${item.name} in order ${order.id}. Review the photo proof.`,
+                        "error"
+                    ));
+            });
         }
 
         function renderCustomerOrderLists() {
@@ -1809,29 +2411,200 @@
                         <p class="text-slate-600 mt-2">${status.description}</p>
                         ${pickupAt ? `<p class="text-slate-600 mt-2">Rider pickup: ${pickupAt}</p>` : ""}
                         ${estimatedDeliveryAt ? `<p class="font-semibold text-emerald-700 mt-1">Estimated delivery: ${estimatedDeliveryAt}</p>` : ""}
+                        ${["Out for Delivery", "Unsuccessful Delivery"].includes(order.orderStatus)
+                            ? order.unsuccessfulDeliveryReport
+                                ? `<p class="mt-3 font-semibold text-emerald-700">Your rider report has been submitted.</p>`
+                                : `<button type="button" onclick="reportUnsuccessfulDelivery('${order.databaseId}')"
+                                    class="mt-3 rounded-lg bg-rose-600 px-3 py-2 font-bold text-white hover:bg-rose-700">
+                                    <i class="fa-solid fa-flag mr-1"></i> Report rider for unsuccessful delivery
+                                </button>`
+                            : ""}
                     </div>
                 `;
                 }).join("")
                 : `<p class="text-xs text-slate-400">No incoming orders.</p>`;
 
-            const deliveredItems = myOrders
-                .filter(order => order.orderStatus === "Delivered")
-                .flatMap(order => order.items
-                    .filter(item => item.productId && !hasReviewedOrderItem(order.id, item.productId))
-                    .map(item => ({ order, item })));
-            const reviewableList = document.getElementById("customerReviewableOrdersList");
-            reviewableList.innerHTML = deliveredItems.length
-                ? deliveredItems.map(({ order, item }) => `
-                    <div class="p-3 bg-amber-50 rounded-xl border border-amber-100 text-xs">
-                        <p class="font-bold text-slate-700">${item.name}</p>
-                        <p class="text-slate-500 mt-1">Order ${order.id} • Delivered</p>
-                        <button type="button" onclick="selectReviewItem('${order.id}', '${item.productId}')"
-                            class="mt-2 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg">
-                            Review this product
+            const deliveredOrders = myOrders.filter(order => order.orderStatus === "Delivered");
+            const returnableItems = deliveredOrders
+                .flatMap(order => order.items.map(item => ({ order, item })));
+            const productReturnCards = returnableItems.map(({ order, item }) => {
+                const request = item.returnRequest;
+                const returnProofId = `${order.databaseId}-${item.productId}`;
+                if (request) {
+                    const proofImage = /^data:image\/(?:jpeg|png|webp);base64,/.test(request.proofImageData || "")
+                        ? `<img src="${request.proofImageData}" alt="Photo proof for return request"
+                            class="mt-2 h-24 w-24 rounded-lg border border-slate-200 object-cover">`
+                        : "";
+                    const replaceProofControls = request.status === "Pending Vendor Approval"
+                        ? `<label for="returnProof-${returnProofId}" class="mt-2 block font-semibold text-slate-700">Replace return photo proof</label>
+                            <input id="returnProof-${returnProofId}" data-order-id="${order.databaseId}" data-product-id="${item.productId}"
+                                type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
+                                onchange="handleCustomerReturnProofSelection(this)"
+                                class="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-rose-50 file:px-3 file:py-2 file:font-bold file:text-rose-700">
+                            <div id="returnProofPreview-${returnProofId}"></div>
+                            <p id="returnProofStatus-${returnProofId}" aria-live="polite" class="text-xs text-slate-500">Choose a replacement JPG, PNG, or WEBP photo up to 1 MB.</p>
+                            <button type="button" onclick="replaceCustomerReturnProof('${order.databaseId}', '${item.productId}')"
+                                class="mt-2 rounded-lg bg-rose-600 px-3 py-2 font-bold text-white hover:bg-rose-700">
+                                Save replacement photo
+                            </button>`
+                        : "";
+                    const statusMessage = request.status === "Approved"
+                        ? `Approved. Return this product directly to ${escapeHTML(item.vendorName)}.`
+                        : request.status === "Declined"
+                            ? "The vendor declined this return request."
+                            : "Waiting for vendor approval. Please do not return the product yet.";
+                    return `
+                        <div class="p-3 rounded-xl border border-slate-200 bg-white text-xs">
+                            <p class="font-bold text-slate-700">${escapeHTML(item.name)} • Order ${escapeHTML(order.id)}</p>
+                            <p class="mt-1 text-slate-600">${escapeHTML(statusMessage)}</p>
+                            <p class="mt-1 text-slate-500">Return reason: ${escapeHTML(request.reason)}</p>
+                            ${proofImage}
+                            ${replaceProofControls}
+                        </div>
+                    `;
+                }
+
+                return `
+                    <div class="p-3 rounded-xl border border-slate-200 bg-white text-xs space-y-2">
+                        <p class="font-bold text-slate-700">${escapeHTML(item.name)} • Order ${escapeHTML(order.id)}</p>
+                        <p class="text-slate-600">Return to ${escapeHTML(item.vendorName)} after vendor approval.</p>
+                        <label for="returnProof-${returnProofId}" class="block font-semibold text-slate-700">Photo proof of product (required)</label>
+                        <input id="returnProof-${returnProofId}" data-order-id="${order.databaseId}" data-product-id="${item.productId}"
+                            type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
+                            onchange="handleCustomerReturnProofSelection(this)"
+                            class="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-rose-50 file:px-3 file:py-2 file:font-bold file:text-rose-700">
+                        <div id="returnProofPreview-${returnProofId}"></div>
+                        <p id="returnProofStatus-${returnProofId}" aria-live="polite" class="text-xs text-slate-500">Choose a JPG, PNG, or WEBP photo up to 1 MB.</p>
+                        <label for="returnReason-${returnProofId}" class="block font-semibold text-slate-700">Reason for return</label>
+                        <textarea id="returnReason-${returnProofId}" maxlength="1000" rows="2"
+                            class="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                            placeholder="Describe why you want to return this product."></textarea>
+                        <button type="button" onclick="submitCustomerReturnRequest('${order.databaseId}', '${item.productId}')"
+                            class="rounded-lg bg-rose-600 px-3 py-2 font-bold text-white hover:bg-rose-700">
+                            Request vendor approval
                         </button>
                     </div>
-                `).join("")
-                : `<p class="text-xs text-slate-400">Delivered products eligible for review will appear here.</p>`;
+                `;
+            }).join("");
+            const reviewableDeliveredOrders = deliveredOrders.slice().sort((a, b) =>
+                new Date(b.deliveryConfirmedAt || b.timestamp || 0) -
+                new Date(a.deliveryConfirmedAt || a.timestamp || 0)
+            );
+            const orderReviewCards = reviewableDeliveredOrders.map(order => {
+                const storeGroups = new Map();
+                (order.items || []).forEach(item => {
+                    const businessId = item.businessId || `vendor:${item.vendorId}`;
+                    if (!storeGroups.has(businessId)) {
+                        storeGroups.set(businessId, {
+                            businessId,
+                            storeName: item.vendorName || "Store"
+                        });
+                    }
+                });
+                const storeCards = Array.from(storeGroups.values()).map((store, index) => {
+                    const review = (order.storeReviews || []).find(item => item.businessId === store.businessId);
+                    const ratingPrefix = `store-${order.databaseId}-${index}`;
+                    return `
+                        <article class="rounded-xl border border-slate-200 bg-white p-3">
+                            <h5 class="font-bold text-slate-800">${escapeHTML(store.storeName)}</h5>
+                            ${review
+                                ? `<p role="status" class="mt-2 text-sm font-semibold text-emerald-700">Your store rating: ${review.rating}/5${review.comment ? ` — ${escapeHTML(review.comment)}` : ""}</p>`
+                                : `<form class="mt-2 space-y-2" data-business-id="${escapeHTML(store.businessId)}"
+                                    onsubmit="submitStoreReview(event, '${order.databaseId}', ${index})">
+                                    ${renderOrderRatingStars(ratingPrefix, `Rate ${store.storeName}`)}
+                                    <label for="${ratingPrefix}-comment" class="block text-xs font-semibold text-slate-700">Comment (optional)</label>
+                                    <textarea id="${ratingPrefix}-comment" maxlength="1000" rows="2"
+                                        class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                                        placeholder="Share feedback about this store."></textarea>
+                                    <button type="submit" class="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700">
+                                        Submit store rating
+                                    </button>
+                                </form>`}
+                        </article>
+                    `;
+                }).join("");
+                const riderReview = order.courierId
+                    ? order.courierReview
+                        ? `<p role="status" class="mt-2 text-sm font-semibold text-emerald-700">Your rider rating: ${order.courierReview.rating}/5${order.courierReview.comment ? ` — ${escapeHTML(order.courierReview.comment)}` : ""}</p>`
+                        : `<form class="mt-2 space-y-2" onsubmit="submitCourierReview(event, '${order.databaseId}')">
+                            ${renderOrderRatingStars(`rider-${order.databaseId}`, `Rate rider ${order.courierName || ""}`)}
+                            <label for="rider-${order.databaseId}-comment" class="block text-xs font-semibold text-slate-700">Comment (optional)</label>
+                            <textarea id="rider-${order.databaseId}-comment" maxlength="1000" rows="2"
+                                class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                                placeholder="Share feedback about the delivery."></textarea>
+                            <button type="submit" class="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700">
+                                Submit rider rating
+                            </button>
+                        </form>`
+                    : `<p class="mt-2 text-sm text-slate-500">There is no assigned rider to review for this order.</p>`;
+                const unreviewedProducts = (order.items || []).filter(item =>
+                    item.productId && !hasReviewedOrderItem(order.id, item.productId)
+                );
+                const productReviewLinks = unreviewedProducts.length
+                    ? `<ul class="mt-2 space-y-2">${unreviewedProducts.map(item => `
+                        <li class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-2">
+                            <span class="text-sm text-slate-700">${escapeHTML(item.name)}</span>
+                            <button type="button" onclick="selectReviewItem('${order.id}', '${item.productId}')"
+                                class="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-600">
+                                Review product
+                            </button>
+                        </li>
+                    `).join("")}</ul>`
+                    : `<p class="mt-2 text-sm text-slate-500">All products in this order have been reviewed.</p>`;
+                const deliveryIssueAction = order.courierId
+                    ? order.unsuccessfulDeliveryReport
+                        ? `<p role="status" class="mt-2 text-sm font-semibold text-emerald-700">Your delivery report has been submitted.</p>`
+                        : `<button type="button" onclick="reportUnsuccessfulDelivery('${order.databaseId}')"
+                            class="mt-2 rounded-lg bg-rose-600 px-3 py-2 text-xs font-bold text-white hover:bg-rose-700">
+                            <i class="fa-solid fa-flag mr-1"></i> Report a delivery issue
+                        </button>`
+                    : `<p class="mt-2 text-sm text-slate-500">No rider is assigned to this order.</p>`;
+                return `
+                    <details class="rounded-xl border border-emerald-200 bg-white">
+                        <summary class="cursor-pointer list-none rounded-xl p-4 hover:bg-emerald-50">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <p class="font-extrabold text-emerald-800">Order ${escapeHTML(order.id)}</p>
+                                    <p class="mt-1 text-xs text-slate-500">${order.items.length} items · ${storeGroups.size} ${storeGroups.size === 1 ? "store" : "stores"} · Delivered</p>
+                                </div>
+                                <span class="text-xs font-bold text-emerald-700">Tap to review store and rider <i class="fa-solid fa-chevron-down ml-1"></i></span>
+                            </div>
+                        </summary>
+                        <div class="space-y-4 border-t border-slate-100 p-4">
+                            <section class="space-y-2">
+                                <h4 class="text-sm font-extrabold text-slate-800"><i class="fa-solid fa-store mr-1 text-emerald-600"></i> Store review <span class="font-normal text-slate-500">(optional)</span></h4>
+                                ${storeCards || `<p class="text-sm text-slate-500">No store information is available for this order.</p>`}
+                            </section>
+                            <section class="rounded-xl border border-amber-100 bg-amber-50 p-3">
+                                <h4 class="text-sm font-extrabold text-slate-800"><i class="fa-solid fa-motorcycle mr-1 text-amber-600"></i> Rider review <span class="font-normal text-slate-500">(optional)</span></h4>
+                                <p class="mt-1 text-xs text-slate-600">Rider: ${escapeHTML(order.courierName || "Not assigned")}</p>
+                                ${riderReview}
+                            </section>
+                            <section class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                                <h4 class="text-sm font-extrabold text-slate-800"><i class="fa-solid fa-box-open mr-1 text-blue-600"></i> Product reviews <span class="font-normal text-slate-500">(optional)</span></h4>
+                                ${productReviewLinks}
+                            </section>
+                            <section class="rounded-xl border border-rose-100 bg-rose-50 p-3">
+                                <h4 class="text-sm font-extrabold text-slate-800"><i class="fa-solid fa-flag mr-1 text-rose-600"></i> Delivery issue</h4>
+                                ${deliveryIssueAction}
+                            </section>
+                        </div>
+                    </details>
+                `;
+            }).join("");
+            const reviewableList = document.getElementById("customerReviewableOrdersList");
+            reviewableList.innerHTML = `
+                <section class="space-y-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wide text-emerald-700">Delivered orders</h4>
+                    ${orderReviewCards || `<p class="text-xs text-slate-400">Delivered orders ready to review will appear here.</p>`}
+                </section>
+                ${productReturnCards ? `
+                    <section class="space-y-2">
+                        <h4 class="text-xs font-bold uppercase tracking-wide text-rose-700">Request a product return</h4>
+                        ${productReturnCards}
+                    </section>
+                ` : ""}
+            `;
 
             const completedList = document.getElementById("customerCompletedOrdersList");
             if (completedList) {
@@ -1892,6 +2665,322 @@
             }
         }
 
+        function renderOrderRatingStars(idPrefix, label) {
+            return `
+                <fieldset>
+                    <legend class="block text-xs font-semibold text-slate-700">${escapeHTML(label)}</legend>
+                    <input id="${idPrefix}-rating" type="hidden" value="">
+                    <div id="${idPrefix}-stars" role="group" aria-label="${escapeHTML(label)}: choose 1 to 5 stars" class="mt-1 flex gap-1">
+                        ${[1, 2, 3, 4, 5].map(rating => `
+                            <button type="button" data-rating="${rating}" aria-label="${rating} star" aria-pressed="false"
+                                onclick="selectOrderRating('${idPrefix}-rating', '${idPrefix}-stars', '${idPrefix}-status', ${rating})"
+                                class="rounded-lg p-2 text-3xl text-slate-300 transition hover:text-amber-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-500">
+                                <i class="fa-solid fa-star" aria-hidden="true"></i>
+                            </button>
+                        `).join("")}
+                    </div>
+                    <p id="${idPrefix}-status" aria-live="polite" class="text-xs text-slate-500">Choose 1 to 5 stars.</p>
+                </fieldset>
+            `;
+        }
+
+        function selectOrderRating(ratingInputId, ratingStarsId, ratingStatusId, rating) {
+            if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+                return;
+            }
+            const ratingInput = document.getElementById(ratingInputId);
+            const stars = document.getElementById(ratingStarsId);
+            const status = document.getElementById(ratingStatusId);
+            if (!ratingInput || !stars || !status) {
+                return;
+            }
+
+            ratingInput.value = String(rating);
+            stars.querySelectorAll("button[data-rating]").forEach(button => {
+                const starRating = Number(button.dataset.rating);
+                button.setAttribute("aria-pressed", String(starRating === rating));
+                button.classList.toggle("text-amber-400", starRating <= rating);
+                button.classList.toggle("text-slate-300", starRating > rating);
+            });
+            status.textContent = `${rating} out of 5 stars selected.`;
+        }
+
+        function getOrderReviewRating(idPrefix) {
+            const ratingValue = document.getElementById(`${idPrefix}-rating`)?.value || "";
+            const rating = Number(ratingValue);
+            return ratingValue && Number.isInteger(rating) && rating >= 1 && rating <= 5
+                ? rating
+                : null;
+        }
+
+        async function submitStoreReview(event, orderDatabaseId, storeIndex) {
+            event.preventDefault();
+            if (!currentUser || currentUser.role !== "Customer") {
+                showToast("Log in as a customer to review a store.", "error");
+                return;
+            }
+            const form = event.currentTarget;
+            const businessId = form.dataset.businessId;
+            const ratingPrefix = `store-${orderDatabaseId}-${storeIndex}`;
+            const rating = getOrderReviewRating(ratingPrefix);
+            const comment = document.getElementById(`${ratingPrefix}-comment`).value.trim();
+            const submitButton = form.querySelector('button[type="submit"]');
+            if (!rating) {
+                showToast("Choose a star rating from 1 to 5 before submitting.", "error");
+                document.querySelector(`#${ratingPrefix}-stars button`)?.focus();
+                return;
+            }
+
+            submitButton.disabled = true;
+            try {
+                const result = await apiRequest(`/api/orders/${encodeURIComponent(orderDatabaseId)}/store-review`, {
+                    method: "POST",
+                    body: JSON.stringify({ businessId, rating, comment })
+                });
+                if (!result.order?.databaseId ||
+                    !result.order.storeReviews?.some(review => review.businessId === businessId)) {
+                    throw new Error("The server did not confirm that your store rating was saved.");
+                }
+                orders = orders.map(order =>
+                    order.databaseId === result.order.databaseId ? result.order : order
+                );
+                renderCustomerOrderLists();
+                showToast("Thank you! Your store rating was submitted.");
+            } catch (error) {
+                console.error("Could not submit store review.", error);
+                showToast(error.message || "Could not submit your store rating.", "error");
+                submitButton.disabled = false;
+            }
+        }
+
+        async function submitCourierReview(event, orderDatabaseId) {
+            event.preventDefault();
+            if (!currentUser || currentUser.role !== "Customer") {
+                showToast("Log in as a customer to review a rider.", "error");
+                return;
+            }
+            const form = event.currentTarget;
+            const ratingPrefix = `rider-${orderDatabaseId}`;
+            const rating = getOrderReviewRating(ratingPrefix);
+            const comment = document.getElementById(`${ratingPrefix}-comment`).value.trim();
+            const submitButton = form.querySelector('button[type="submit"]');
+            if (!rating) {
+                showToast("Choose a star rating from 1 to 5 before submitting.", "error");
+                document.querySelector(`#${ratingPrefix}-stars button`)?.focus();
+                return;
+            }
+            submitButton.disabled = true;
+            try {
+                const result = await apiRequest(`/api/orders/${encodeURIComponent(orderDatabaseId)}/rider-review`, {
+                    method: "POST",
+                    body: JSON.stringify({ rating, comment })
+                });
+                if (!result.order?.databaseId || !result.order.courierReview) {
+                    throw new Error("The server did not confirm that your rider rating was saved.");
+                }
+                orders = orders.map(order =>
+                    order.databaseId === result.order.databaseId ? result.order : order
+                );
+                renderCustomerOrderLists();
+                showToast("Thank you! Your rider rating was submitted.");
+            } catch (error) {
+                console.error("Could not submit rider review.", error);
+                showToast(error.message || "Could not submit your rider review.", "error");
+                submitButton.disabled = false;
+            }
+        }
+
+        async function reportUnsuccessfulDelivery(orderId) {
+            const reason = window.prompt("Please describe the delivery issue (5 to 1000 characters). For example, the rider marked it delivered but you did not receive the product.");
+            if (reason === null) {
+                return;
+            }
+            if (reason.trim().length < 5 || reason.trim().length > 1000) {
+                showToast("Please provide a report reason between 5 and 1000 characters.", "error");
+                return;
+            }
+
+            try {
+                const result = await apiRequest(`/api/orders/${encodeURIComponent(orderId)}/report-unsuccessful-delivery`, {
+                    method: "POST",
+                    body: JSON.stringify({ reason: reason.trim() })
+                });
+                orders = orders.map(order =>
+                    order.databaseId === result.order.databaseId ? result.order : order
+                );
+                renderCustomerOrderLists();
+                showToast("Your delivery report has been submitted.");
+            } catch (error) {
+                console.error("Could not submit unsuccessful delivery report.", error);
+                showToast(error.message || "Could not submit your delivery report.", "error");
+            }
+        }
+
+        async function handleCustomerReturnProofSelection(input) {
+            const photo = input.files?.[0];
+            const orderId = input.dataset.orderId;
+            const productId = input.dataset.productId;
+            const proofKey = `${orderId}:${productId}`;
+            const returnProofId = `${orderId}-${productId}`;
+            const preview = document.getElementById(`returnProofPreview-${returnProofId}`);
+            const status = document.getElementById(`returnProofStatus-${returnProofId}`);
+            customerReturnProofFiles.delete(proofKey);
+            preview?.replaceChildren();
+
+            if (!photo) {
+                if (status) {
+                    status.textContent = "Choose a JPG, PNG, or WEBP photo up to 1 MB.";
+                }
+                return;
+            }
+            if (!["image/jpeg", "image/png", "image/webp"].includes(photo.type) || photo.size > 1024 * 1024) {
+                input.value = "";
+                if (status) {
+                    status.textContent = "Choose a valid JPG, PNG, or WEBP photo up to 1 MB.";
+                }
+                showToast("Choose a JPG, PNG, or WEBP product photo up to 1 MB.", "error");
+                return;
+            }
+
+            if (status) {
+                status.textContent = "Loading photo preview...";
+            }
+            try {
+                const imageData = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.addEventListener("load", () => {
+                        if (typeof reader.result === "string") {
+                            resolve(reader.result);
+                        } else {
+                            reject(new Error("Could not read the selected return photo."));
+                        }
+                    });
+                    reader.addEventListener("error", () => reject(new Error("Could not read the selected return photo.")));
+                    reader.readAsDataURL(photo);
+                });
+                if (input.files?.[0] !== photo) {
+                    return;
+                }
+
+                customerReturnProofFiles.set(proofKey, { file: photo, imageData });
+                const image = document.createElement("img");
+                image.src = imageData;
+                image.alt = "Selected product return proof preview";
+                image.className = "mt-2 h-24 w-24 rounded-lg border border-slate-200 object-cover";
+                preview?.replaceChildren(image);
+                if (status) {
+                    status.textContent = "Photo proof ready.";
+                }
+            } catch (error) {
+                console.error("Could not read the product return proof photo.", error);
+                if (status) {
+                    status.textContent = "Could not load this photo. Please choose another one.";
+                }
+                input.value = "";
+                showToast(error.message || "Could not read the selected return photo.", "error");
+            }
+        }
+
+        async function submitCustomerReturnRequest(orderDatabaseId, productId) {
+            const order = getCustomerOrders().find(candidate =>
+                candidate.databaseId === orderDatabaseId &&
+                candidate.orderStatus === "Delivered"
+            );
+            const item = order?.items.find(candidate => candidate.productId === productId);
+            if (!currentUser || currentUser.role !== "Customer" || !order || !item || item.returnRequest) {
+                showToast("This delivered product is not available for a return request.", "error");
+                return;
+            }
+
+            const proofKey = `${orderDatabaseId}:${productId}`;
+            const returnProofId = `${orderDatabaseId}-${productId}`;
+            const proof = customerReturnProofFiles.get(proofKey);
+            const input = document.getElementById(`returnProof-${returnProofId}`);
+            if (!proof || proof.file !== input?.files?.[0]) {
+                showToast("Choose a product photo as return proof before submitting.", "error");
+                return;
+            }
+            const reason = document.getElementById(`returnReason-${returnProofId}`)?.value.trim() || "";
+            if (reason.length < 5 || reason.length > 1000) {
+                showToast("Please provide a return reason between 5 and 1000 characters.", "error");
+                return;
+            }
+            if (!window.confirm("The vendor must approve this request first. After approval, you must return the product directly to the vendor. Submit the request?")) {
+                return;
+            }
+
+            try {
+                const result = await apiRequest(
+                    `/api/orders/${encodeURIComponent(orderDatabaseId)}/items/${encodeURIComponent(productId)}/return-request`,
+                    {
+                        method: "POST",
+                        body: JSON.stringify({
+                            reason,
+                            proofImageData: proof.imageData
+                        })
+                    }
+                );
+                if (!result.order?.databaseId) {
+                    throw new Error("The server did not confirm the return request.");
+                }
+                orders = orders.map(candidate =>
+                    candidate.databaseId === result.order.databaseId ? result.order : candidate
+                );
+                customerReturnProofFiles.delete(proofKey);
+                renderAll();
+                showToast(result.message || "Return request sent to the vendor for approval.");
+            } catch (error) {
+                console.error("Could not submit product return request.", error);
+                showToast(error.message || "Could not submit the product return request.", "error");
+            }
+        }
+
+        async function replaceCustomerReturnProof(orderDatabaseId, productId) {
+            const order = getCustomerOrders().find(candidate =>
+                candidate.databaseId === orderDatabaseId &&
+                candidate.orderStatus === "Delivered"
+            );
+            const item = order?.items.find(candidate =>
+                candidate.productId === productId &&
+                candidate.returnRequest?.status === "Pending Vendor Approval"
+            );
+            if (!currentUser || currentUser.role !== "Customer" || !order || !item) {
+                showToast("Only a pending return request for your delivered order can have its photo replaced.", "error");
+                return;
+            }
+
+            const proofKey = `${orderDatabaseId}:${productId}`;
+            const returnProofId = `${orderDatabaseId}-${productId}`;
+            const proof = customerReturnProofFiles.get(proofKey);
+            const input = document.getElementById(`returnProof-${returnProofId}`);
+            if (!proof || proof.file !== input?.files?.[0]) {
+                showToast("Choose a replacement return photo before saving.", "error");
+                return;
+            }
+
+            try {
+                const result = await apiRequest(
+                    `/api/orders/${encodeURIComponent(orderDatabaseId)}/items/${encodeURIComponent(productId)}/return-request/proof`,
+                    {
+                        method: "PUT",
+                        body: JSON.stringify({ proofImageData: proof.imageData })
+                    }
+                );
+                if (!result.order?.databaseId) {
+                    throw new Error("The server did not confirm the replacement return photo.");
+                }
+                orders = orders.map(candidate =>
+                    candidate.databaseId === result.order.databaseId ? result.order : candidate
+                );
+                customerReturnProofFiles.delete(proofKey);
+                renderAll();
+                showToast(result.message || "Return proof photo replaced successfully.");
+            } catch (error) {
+                console.error("Could not replace the return request photo.", error);
+                showToast(error.message || "Could not replace the return request photo.", "error");
+            }
+        }
+
         function selectReviewItem(orderId, productId) {
             sessionStorage.setItem("atudtaProductReturnUrl", window.location.href);
             window.location.assign(`reviews.html?product=${encodeURIComponent(productId)}&order=${encodeURIComponent(orderId)}`);
@@ -1924,6 +3013,9 @@
             if (!product) {
                 showToast("Product not found.", "error");
                 return;
+            }
+            if (selectedProductId !== productId) {
+                clearReviewImageSelection();
             }
             selectedProductId = productId;
             const imageContainer = document.getElementById("detailProductImage");
@@ -1967,6 +3059,82 @@
         }
 
         // REVIEWS
+        function clearReviewImageSelection() {
+            selectedReviewImageData = "";
+            const input = document.getElementById("reviewImageInput");
+            if (input) {
+                input.value = "";
+            }
+            document.getElementById("reviewImagePreview")?.replaceChildren();
+            const status = document.getElementById("reviewImageStatus");
+            if (status) {
+                status.textContent = "JPG, PNG, or WEBP up to 1 MB.";
+            }
+        }
+
+        async function handleReviewImageSelection(input) {
+            const photo = input.files?.[0];
+            const preview = document.getElementById("reviewImagePreview");
+            const status = document.getElementById("reviewImageStatus");
+            selectedReviewImageData = "";
+            preview?.replaceChildren();
+
+            if (!photo) {
+                if (status) {
+                    status.textContent = "JPG, PNG, or WEBP up to 1 MB.";
+                }
+                return;
+            }
+            if (!["image/jpeg", "image/png", "image/webp"].includes(photo.type) || photo.size > 1024 * 1024) {
+                input.value = "";
+                if (status) {
+                    status.textContent = "Choose a JPG, PNG, or WEBP photo up to 1 MB.";
+                }
+                showToast("Choose a JPG, PNG, or WEBP photo up to 1 MB.", "error");
+                return;
+            }
+
+            if (status) {
+                status.textContent = "Loading photo preview...";
+            }
+            try {
+                const imageData = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.addEventListener("load", () => {
+                        if (typeof reader.result === "string") {
+                            resolve(reader.result);
+                        } else {
+                            reject(new Error("The selected review photo could not be read."));
+                        }
+                    });
+                    reader.addEventListener("error", () => reject(new Error("Could not read the selected review photo.")));
+                    reader.readAsDataURL(photo);
+                });
+                if (input.files?.[0] !== photo) {
+                    return;
+                }
+                selectedReviewImageData = imageData;
+                if (preview) {
+                    const image = document.createElement("img");
+                    image.src = imageData;
+                    image.alt = "Review photo preview";
+                    image.className = "h-32 w-32 rounded-xl border border-slate-200 object-cover";
+                    preview.replaceChildren(image);
+                }
+                if (status) {
+                    status.textContent = "Photo preview ready.";
+                }
+            } catch (error) {
+                input.value = "";
+                selectedReviewImageData = "";
+                if (status) {
+                    status.textContent = "Could not load this photo. Please choose another one.";
+                }
+                console.error("Could not read review photo.", error);
+                showToast(error.message || "Could not read the selected review photo.", "error");
+            }
+        }
+
         document.getElementById("addReviewForm")?.addEventListener("submit", async function(e) {
             e.preventDefault();
             if (!currentUser || currentUser.role !== "Customer") {
@@ -2007,7 +3175,8 @@
                     body: JSON.stringify({
                         orderID: order.databaseId,
                         productID: productId,
-                        comments
+                        comments,
+                        ...(selectedReviewImageData ? { imageData: selectedReviewImageData } : {})
                     })
                 });
                 if (!result.review?.id) {
@@ -2015,6 +3184,7 @@
                 }
                 reviews.unshift(result.review);
                 this.reset();
+                clearReviewImageSelection();
             } catch (error) {
                 console.error("Could not save product review to MongoDB.", error);
                 submissionError.textContent = error.message || "Could not save your review. Please try again.";
@@ -2063,12 +3233,14 @@
                         heading.appendChild(deleteButton);
                     }
                     const comment = document.createElement("p");
-                    comment.className = "review-comment mt-2 text-sm whitespace-pre-wrap";
+                    comment.className = "mt-2 text-sm text-slate-600 whitespace-pre-wrap";
                     comment.textContent = review.comment || "";
                     const date = document.createElement("p");
                     date.className = "mt-1 text-xs text-slate-400";
                     date.textContent = review.date || "";
-                    card.append(heading, comment, date);
+                    card.append(heading, comment);
+                    appendReviewPhoto(card, review, product.name);
+                    card.appendChild(date);
                     reviewList.appendChild(card);
                 });
             }
@@ -2104,6 +3276,17 @@
             document.getElementById("reviewEligibilityMessage").textContent = eligibleOrders.length
                 ? "Reviews are available only for this product in your delivered order."
                 : "";
+        }
+
+        function appendReviewPhoto(card, review, productName) {
+            if (!/^data:image\/(?:jpeg|png|webp);base64,/.test(review.imageData || "")) {
+                return;
+            }
+            const image = document.createElement("img");
+            image.src = review.imageData;
+            image.alt = `Customer photo of ${productName}`;
+            image.className = "mt-2 h-40 w-40 rounded-xl border border-slate-200 object-cover";
+            card.appendChild(image);
         }
 
         async function deleteReview(review) {
@@ -2175,17 +3358,83 @@
                 deleteButton.className = "shrink-0 text-xs font-semibold text-rose-600 hover:text-rose-800";
                 deleteButton.textContent = "Delete review";
                 deleteButton.addEventListener("click", () => deleteReview(review));
-                heading.append(productName, deleteButton);
+                const replacePhotoButton = document.createElement("button");
+                replacePhotoButton.type = "button";
+                replacePhotoButton.className = "shrink-0 text-xs font-semibold text-sage-700 hover:text-sage-900";
+                replacePhotoButton.textContent = review.imageData ? "Replace photo" : "Add photo";
+                const photoInput = document.createElement("input");
+                photoInput.type = "file";
+                photoInput.accept = "image/jpeg,image/png,image/webp";
+                photoInput.className = "hidden";
+                replacePhotoButton.addEventListener("click", () => photoInput.click());
+                photoInput.addEventListener("change", () => replaceReviewPhoto(review.id, photoInput));
+                const actions = document.createElement("div");
+                actions.className = "flex shrink-0 items-center gap-3";
+                actions.append(replacePhotoButton, deleteButton);
+                heading.append(productName, actions);
+                card.appendChild(photoInput);
 
                 const comment = document.createElement("p");
-                comment.className = "review-comment mt-2 text-sm whitespace-pre-wrap";
+                comment.className = "mt-2 text-sm text-slate-600 whitespace-pre-wrap";
                 comment.textContent = review.comment || "";
                 const date = document.createElement("p");
                 date.className = "mt-1 text-xs text-slate-400";
                 date.textContent = review.date || "";
-                card.append(heading, comment, date);
+                card.append(heading, comment);
+                appendReviewPhoto(card, review, review.target || "product");
+                card.appendChild(date);
                 reviewList.appendChild(card);
             });
+        }
+
+        async function replaceReviewPhoto(reviewId, input) {
+            const review = reviews.find(item =>
+                item.id === reviewId &&
+                String(item.userId) === String(currentUser?.id)
+            );
+            const photo = input.files?.[0];
+            if (!review || !photo) {
+                return;
+            }
+            if (!["image/jpeg", "image/png", "image/webp"].includes(photo.type) || photo.size > 1024 * 1024) {
+                input.value = "";
+                showToast("Choose a JPG, PNG, or WEBP review photo up to 1 MB.", "error");
+                return;
+            }
+            if (!window.confirm("Replace the photo on this review?")) {
+                input.value = "";
+                return;
+            }
+
+            try {
+                const imageData = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.addEventListener("load", () => {
+                        if (typeof reader.result === "string") {
+                            resolve(reader.result);
+                        } else {
+                            reject(new Error("Could not read the selected review photo."));
+                        }
+                    });
+                    reader.addEventListener("error", () => reject(new Error("Could not read the selected review photo.")));
+                    reader.readAsDataURL(photo);
+                });
+                const result = await apiRequest(`/api/reviews/${encodeURIComponent(reviewId)}/image`, {
+                    method: "PUT",
+                    body: JSON.stringify({ imageData })
+                });
+                if (!result.review?.id) {
+                    throw new Error("The server did not confirm the review photo replacement.");
+                }
+                reviews = reviews.map(item => item.id === reviewId ? result.review : item);
+                renderReviews();
+                showToast(result.message || "Review photo replaced successfully.");
+            } catch (error) {
+                console.error("Could not replace the review photo.", error);
+                showToast(error.message || "Could not replace the review photo.", "error");
+            } finally {
+                input.value = "";
+            }
         }
 
         // ==========================================
@@ -2552,16 +3801,62 @@
                 const businessItems = getOrderItemsForCurrentVendorBusiness(o);
                 const businessSubtotal = businessItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
                 const vendorHasPacked = (o.packedBy || []).includes(currentUser.id);
+                const statusBadgeClass = o.orderStatus === 'Unsuccessful Delivery'
+                    ? 'bg-rose-100 text-rose-700'
+                    : 'bg-amber-100 text-amber-700';
+                const returnRequestCards = businessItems
+                    .filter(item => item.returnRequest)
+                    .map(item => {
+                        const request = item.returnRequest;
+                        const proofPhoto = /^data:image\/(?:jpeg|png|webp);base64,/.test(request.proofImageData || "")
+                            ? `<a href="${request.proofImageData}" target="_blank" rel="noopener noreferrer"
+                                aria-label="Open product return photo proof for ${escapeHTML(item.name)}">
+                                <img src="${request.proofImageData}" alt="Product return proof"
+                                    class="mt-2 h-24 w-24 rounded-lg border border-slate-200 object-cover">
+                            </a>`
+                            : `<p class="mt-2 text-xs text-rose-700">Product photo proof is unavailable.</p>`;
+                        const reviewActions = request.status === 'Pending Vendor Approval'
+                            ? `<div class="mt-2 flex gap-2">
+                                <button type="button" onclick="updateVendorProductReturnRequest('${o.id}', '${item.productId}', 'Approved')"
+                                    class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">
+                                    Approve return
+                                </button>
+                                <button type="button" onclick="updateVendorProductReturnRequest('${o.id}', '${item.productId}', 'Declined')"
+                                    class="rounded-lg bg-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-300">
+                                    Decline
+                                </button>
+                            </div>`
+                            : request.status === 'Approved'
+                                ? `<p class="mt-2 text-xs font-semibold text-emerald-700">Approved. Customer will return the product directly to your vendor location.</p>`
+                                : `<p class="mt-2 text-xs font-semibold text-slate-600">Return request declined.</p>`;
+                        return `
+                            <div class="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs">
+                                <p class="font-bold text-rose-800">Return request: ${escapeHTML(item.name)} • ${request.status}</p>
+                                <p class="mt-1 text-slate-700">Customer's reason: ${escapeHTML(request.reason)}</p>
+                                ${proofPhoto}
+                                ${reviewActions}
+                            </div>
+                        `;
+                    }).join("");
                 return `
                 <div class="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
                     <div class="flex justify-between items-center text-xs">
                         <span class="font-extrabold text-slate-800">${o.id} • ${o.customerName}</span>
-                        <span class="px-2 py-0.5 rounded-full font-bold bg-amber-100 text-amber-700">${o.orderStatus}</span>
+                        <span class="px-2 py-0.5 rounded-full font-bold ${statusBadgeClass}">${o.orderStatus}</span>
                     </div>
                     <p class="text-xs text-slate-500">Address: ${o.address}</p>
                     <div class="text-xs text-slate-600">
                         ${businessItems.map(i => `${i.name} (${formatQuantity(i.quantity)} ${getStockUnitLabel(i.stockUnit)})`).join(', ')}
                     </div>
+                    ${returnRequestCards}
+                    ${o.orderStatus === 'Unsuccessful Delivery'
+                        ? `<p role="status" class="rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-800">${getDeliveryFailureNotification('Vendor', o)}</p>`
+                        : ""}
+                    ${o.unsuccessfulDeliveryReport
+                        ? `<p role="status" class="rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-800">
+                            Customer reports not receiving this order. Report: ${escapeHTML(o.unsuccessfulDeliveryReport.reason)}
+                        </p>`
+                        : ""}
                     <div class="flex justify-between items-center pt-2">
                         <span class="font-bold text-spink-600 text-sm">Business items: ₱${businessSubtotal.toFixed(2)}</span>
                         ${o.orderStatus === 'Pending' && !vendorHasPacked ? `
@@ -2570,6 +3865,8 @@
                             </button>
                         ` : o.orderStatus === 'Pending' ? `
                             <span class="text-xs text-amber-700 font-bold">Your items are packed; waiting for other vendors.</span>
+                        ` : o.orderStatus === 'Unsuccessful Delivery' ? `
+                            <span class="text-xs font-bold text-rose-700">Return to seller required</span>
                         ` : `<span class="text-xs text-emerald-600 font-bold"><i class="fa-solid fa-check"></i> Ready for Rider Pickup</span>`}
                     </div>
                 </div>
@@ -2577,7 +3874,7 @@
             }).join('');
         }
 
-        async function updateOrderStatus(orderId, status) {
+        async function updateOrderStatus(orderId, status, deliveryProof = null) {
             const order = orders.find(item => item.id === orderId);
             if (currentUser?.role === "Vendor" && (!order || !isOrderInCurrentVendorBusiness(order))) {
                 showToast("You can only update orders containing products from your business.", "error");
@@ -2590,21 +3887,65 @@
             try {
                 const result = await apiRequest(`/api/orders/${encodeURIComponent(order.databaseId)}/status`, {
                     method: "PUT",
-                    body: JSON.stringify({ status })
+                    body: JSON.stringify({
+                        status,
+                        ...(deliveryProof ? { deliveryProof } : {})
+                    })
                 });
                 if (!result.order?.databaseId) {
                     throw new Error("The server did not confirm the order update.");
                 }
                 orders = orders.map(item => item.id === orderId ? result.order : item);
+                if (status === "Delivered") {
+                    riderDeliveryProofFiles.delete(order.databaseId);
+                }
                 const waitingForOtherVendors =
                     status === "Packed" && result.order.orderStatus === "Pending";
-                showToast(waitingForOtherVendors
-                    ? `Your items in ${orderId} are packed; waiting for other vendors.`
-                    : `Order ${orderId} status changed to ${result.order.orderStatus}.`);
+                showToast(status === "Unsuccessful Delivery"
+                    ? getDeliveryFailureNotification("Rider", result.order)
+                    : waitingForOtherVendors
+                        ? `Your items in ${orderId} are packed; waiting for other vendors.`
+                        : `Order ${orderId} status changed to ${result.order.orderStatus}.`);
                 renderAll();
             } catch (error) {
                 console.error("Could not update order status in MongoDB.", error);
                 showToast(error.message || "Could not update the order status.", "error");
+            }
+        }
+
+        async function updateVendorProductReturnRequest(orderId, productId, status) {
+            const order = orders.find(item => item.id === orderId);
+            const product = order && getOrderItemsForCurrentVendorBusiness(order)
+                .find(item => item.productId === productId);
+            if (currentUser?.role !== "Vendor" || !order?.databaseId ||
+                !product?.returnRequest || product.returnRequest.status !== "Pending Vendor Approval" ||
+                !["Approved", "Declined"].includes(status)) {
+                showToast("This return request is not available for your vendor account.", "error");
+                return;
+            }
+            if (status === "Declined" && !window.confirm("Decline this customer's product return request?")) {
+                return;
+            }
+
+            try {
+                const result = await apiRequest(
+                    `/api/orders/${encodeURIComponent(order.databaseId)}/items/${encodeURIComponent(productId)}/return-request`,
+                    {
+                        method: "PUT",
+                        body: JSON.stringify({ status })
+                    }
+                );
+                if (!result.order?.databaseId) {
+                    throw new Error("The server did not confirm the return request decision.");
+                }
+                orders = orders.map(item =>
+                    item.databaseId === result.order.databaseId ? result.order : item
+                );
+                renderAll();
+                showToast(result.message || `Return request ${status.toLowerCase()}.`);
+            } catch (error) {
+                console.error("Could not review product return request.", error);
+                showToast(error.message || "Could not review this product return request.", "error");
             }
         }
 
@@ -2742,17 +4083,155 @@
             }
         }
 
-        function updateRiderDeliveryStatus(orderId, status) {
+        async function updateRiderDeliveryStatus(orderId, status) {
             const order = orders.find(item => item.id === orderId);
             const validTransition = (status === "Out for Delivery" && order?.orderStatus === "Packed") ||
-                (status === "Delivered" && order?.orderStatus === "Out for Delivery");
+                ((status === "Delivered" || status === "Unsuccessful Delivery") &&
+                    order?.orderStatus === "Out for Delivery");
             if (!currentUser || currentUser.role !== "Rider" || !order ||
                 !isAssignedToCurrentRider(order) || !validTransition) {
                 showToast("This delivery cannot be updated by your rider account.", "error");
                 renderAll();
                 return;
             }
-            updateOrderStatus(orderId, status);
+            if (status === "Unsuccessful Delivery" &&
+                !window.confirm("Mark this delivery unsuccessful? The order must be returned to the seller.")) {
+                return;
+            }
+            if (status !== "Delivered") {
+                await updateOrderStatus(orderId, status);
+                return;
+            }
+
+            const proof = riderDeliveryProofFiles.get(order.databaseId);
+            if (!proof) {
+                showToast("Choose a delivery photo before marking this order delivered.", "error");
+                return;
+            }
+            if (!["image/jpeg", "image/png", "image/webp"].includes(proof.file.type) ||
+                proof.file.size > 1024 * 1024 || typeof proof.imageData !== "string") {
+                showToast("Choose a JPG, PNG, or WEBP delivery photo up to 1 MB.", "error");
+                riderDeliveryProofFiles.delete(order.databaseId);
+                renderRiderDashboard();
+                return;
+            }
+
+            await updateOrderStatus(orderId, status, proof.imageData);
+        }
+
+        async function replaceCompletedRiderDeliveryProof(orderDatabaseId) {
+            const order = orders.find(item =>
+                item.databaseId === orderDatabaseId &&
+                item.orderStatus === "Delivered"
+            );
+            const proof = riderDeliveryProofFiles.get(orderDatabaseId);
+            if (!currentUser || currentUser.role !== "Rider" || !order || !isAssignedToCurrentRider(order)) {
+                showToast("Only the assigned rider can replace proof for this delivered order.", "error");
+                return;
+            }
+            if (!proof) {
+                showToast("Choose a replacement delivery photo first.", "error");
+                return;
+            }
+            if (!["image/jpeg", "image/png", "image/webp"].includes(proof.file.type) ||
+                proof.file.size > 1024 * 1024 || typeof proof.imageData !== "string") {
+                riderDeliveryProofFiles.delete(orderDatabaseId);
+                renderRiderDashboard();
+                showToast("Choose a JPG, PNG, or WEBP delivery photo up to 1 MB.", "error");
+                return;
+            }
+
+            try {
+                const result = await apiRequest(`/api/orders/${encodeURIComponent(orderDatabaseId)}/delivery-proof`, {
+                    method: "PUT",
+                    body: JSON.stringify({ proofImageData: proof.imageData })
+                });
+                if (!result.order?.databaseId) {
+                    throw new Error("The server did not confirm the replacement delivery proof.");
+                }
+                orders = orders.map(item =>
+                    item.databaseId === result.order.databaseId ? result.order : item
+                );
+                riderDeliveryProofFiles.delete(orderDatabaseId);
+                renderAll();
+                showToast(result.message || "Delivery proof photo replaced successfully.");
+            } catch (error) {
+                console.error("Could not replace the completed delivery proof.", error);
+                showToast(error.message || "Could not replace the delivery proof photo.", "error");
+            }
+        }
+
+        async function handleRiderDeliveryProofSelection(input) {
+            const orderId = input.dataset.orderId;
+            const replacementMode = input.dataset.replaceMode === "true";
+            const photo = input.files?.[0];
+            const status = document.getElementById(`deliveryProofStatus-${orderId}`);
+            const preview = document.getElementById(`deliveryProofPreview-${orderId}`);
+            if (!photo) {
+                riderDeliveryProofFiles.delete(orderId);
+                preview?.replaceChildren();
+                if (status) {
+                    status.textContent = replacementMode
+                        ? "Choose a replacement photo for this delivered order."
+                        : "Choose a photo before marking delivered.";
+                }
+                return;
+            }
+
+            if (!["image/jpeg", "image/png", "image/webp"].includes(photo.type) || photo.size > 1024 * 1024) {
+                riderDeliveryProofFiles.delete(orderId);
+                input.value = "";
+                preview?.replaceChildren();
+                if (status) {
+                    status.textContent = "Choose a JPG, PNG, or WEBP photo up to 1 MB.";
+                }
+                showToast("Choose a JPG, PNG, or WEBP delivery photo up to 1 MB.", "error");
+                return;
+            }
+
+            if (status) {
+                status.textContent = "Loading delivery photo preview...";
+            }
+            try {
+                const imageData = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.addEventListener("load", () => {
+                        if (typeof reader.result === "string") {
+                            resolve(reader.result);
+                        } else {
+                            reject(new Error("The selected delivery photo could not be read."));
+                        }
+                    });
+                    reader.addEventListener("error", () => reject(new Error("Could not read the selected delivery photo.")));
+                    reader.readAsDataURL(photo);
+                });
+                if (input.files?.[0] !== photo) {
+                    return;
+                }
+                riderDeliveryProofFiles.set(orderId, { file: photo, imageData });
+                if (preview) {
+                    const image = document.createElement("img");
+                    image.src = imageData;
+                    image.alt = "Selected delivery proof preview";
+                    image.className = "mt-2 h-32 w-32 rounded-xl border border-slate-200 object-cover";
+                    preview.replaceChildren(image);
+                }
+                if (status) {
+                    status.textContent = replacementMode
+                        ? "Replacement photo ready. Save it to replace the saved proof."
+                        : "Photo preview ready. Submit it when marking the delivery delivered.";
+                }
+                renderRiderDashboard();
+            } catch (error) {
+                riderDeliveryProofFiles.delete(orderId);
+                input.value = "";
+                preview?.replaceChildren();
+                if (status) {
+                    status.textContent = "Could not load this photo. Please choose another one.";
+                }
+                console.error("Could not read delivery proof photo.", error);
+                showToast(error.message || "Could not read the selected delivery photo.", "error");
+            }
         }
 
         function toggleRiderDuty() {
@@ -2773,7 +4252,8 @@
 
         function renderRiderDashboard() {
             const assigned = orders.filter(o =>
-                isAssignedToCurrentRider(o) && (o.orderStatus === 'Packed' || o.orderStatus === 'Out for Delivery')
+                isAssignedToCurrentRider(o) &&
+                ['Packed', 'Out for Delivery', 'Unsuccessful Delivery'].includes(o.orderStatus)
             );
             const available = isRiderDuty && currentUser?.role === "Rider"
                 ? orders.filter(o =>
@@ -2782,12 +4262,24 @@
                     !(o.declinedBy || []).includes(currentUser.id)
                 )
                 : [];
-            const completed = orders.filter(o => o.orderStatus === "Delivered");
+            const completed = orders.filter(o =>
+                o.orderStatus === "Delivered" && isAssignedToCurrentRider(o)
+            );
             const codTotal = completed.reduce((sum, o) => sum + (o.paymentMethod === 'Cash on Delivery' ? o.totalAmount : 0), 0);
+            const riderOrders = orders.filter(isAssignedToCurrentRider);
+            const reportCount = riderOrders.filter(o => o.unsuccessfulDeliveryReport).length;
+            const ratings = completed
+                .map(o => Number(o.courierReview?.rating))
+                .filter(rating => Number.isInteger(rating) && rating >= 1 && rating <= 5);
+            const averageRating = ratings.length
+                ? (ratings.reduce((total, rating) => total + rating, 0) / ratings.length).toFixed(1)
+                : "—";
 
             document.getElementById("riderMetricAssigned").textContent = assigned.length + available.length;
             document.getElementById("riderMetricCompleted").textContent = completed.length;
             document.getElementById("riderMetricCOD").textContent = `₱${codTotal.toFixed(2)}`;
+            document.getElementById("riderMetricRating").textContent = ratings.length ? `${averageRating} / 5` : "—";
+            document.getElementById("riderMetricReports").textContent = reportCount;
 
             const queue = document.getElementById("riderDeliveriesQueue");
             if (queue && assigned.length === 0 && available.length === 0) {
@@ -2819,11 +4311,14 @@
                     ${riderCurrentLocation ? "" : `<p class="text-xs text-amber-700">Get your current location before accepting.</p>`}
                 </div>
             `),
-                ...assigned.map(o => `
+                ...assigned.map(o => {
+                const selectedProof = riderDeliveryProofFiles.get(o.databaseId);
+                const unsuccessful = o.orderStatus === 'Unsuccessful Delivery';
+                    return `
                 <div class="glass-card p-4 rounded-2xl border border-slate-200 space-y-3">
                     <div class="flex justify-between items-center text-xs">
                         <span class="font-extrabold text-blue-600">${o.id}</span>
-                        <span class="px-2 py-0.5 rounded-full font-bold bg-blue-100 text-blue-700">${o.orderStatus}</span>
+                    <span class="px-2 py-0.5 rounded-full font-bold ${unsuccessful ? 'bg-rose-100 text-rose-700' : 'bg-blue-100 text-blue-700'}">${o.orderStatus}</span>
                     </div>
                     <div>
                         <p class="font-bold text-sm text-slate-800">${o.customerName}</p>
@@ -2831,21 +4326,48 @@
                         ${o.pickupAt ? `<p class="text-xs text-slate-600 mt-1">Pickup: ${formatOrderDateTime(o.pickupAt)}</p>` : ""}
                         ${o.estimatedDeliveryAt ? `<p class="text-xs font-semibold text-emerald-700 mt-1">Estimated arrival: ${formatOrderDateTime(o.estimatedDeliveryAt)}</p>` : ""}
                     </div>
-                    <div class="flex justify-between items-center text-xs pt-2 border-t border-slate-100">
-                        <span class="font-extrabold text-slate-700">Collect COD: ₱${o.totalAmount.toFixed(2)}</span>
+                ${unsuccessful
+                    ? `<p role="status" class="rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-800">${getDeliveryFailureNotification('Rider', o)}</p>`
+                    : ""}
+                    ${o.orderStatus === 'Out for Delivery' ? `
+                        <div class="space-y-2 border-t border-slate-100 pt-3">
+                            <label for="deliveryProof-${o.databaseId}" class="block text-xs font-bold text-slate-700">Successful delivery photo proof <span class="text-rose-600">(required)</span></label>
+                            <input id="deliveryProof-${o.databaseId}" data-order-id="${o.databaseId}" type="file"
+                                accept="image/jpeg,image/png,image/webp" capture="environment"
+                                onchange="handleRiderDeliveryProofSelection(this)"
+                                class="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-2 file:font-bold file:text-emerald-700">
+                            <div id="deliveryProofPreview-${o.databaseId}">
+                                ${selectedProof ? `<img src="${selectedProof.imageData}" alt="Selected delivery proof preview" class="mt-2 h-32 w-32 rounded-xl border border-slate-200 object-cover">` : ""}
+                            </div>
+                            <p id="deliveryProofStatus-${o.databaseId}" aria-live="polite" class="text-xs ${selectedProof ? "text-emerald-700" : "text-slate-500"}">
+                                ${selectedProof ? "Photo preview ready. Submit it when marking the delivery delivered." : "Choose a JPG, PNG, or WEBP photo up to 1 MB."}
+                            </p>
+                        </div>
+                    ` : ""}
+                    <div class="flex justify-between items-center gap-2 text-xs pt-2 border-t border-slate-100">
+                        <span class="font-extrabold text-slate-700">${unsuccessful ? "COD pending return" : "Collect COD"}: ₱${o.totalAmount.toFixed(2)}</span>
                         ${o.orderStatus === 'Packed' ? `
                             <button onclick="updateRiderDeliveryStatus('${o.id}', 'Out for Delivery')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition">
                                 Start Delivery
                             </button>
+                        ` : o.orderStatus === 'Out for Delivery' ? `
+                            <div class="flex flex-wrap gap-2">
+                                <button onclick="updateRiderDeliveryStatus('${o.id}', 'Unsuccessful Delivery')"
+                                    class="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl transition">
+                                    Mark Unsuccessful
+                                </button>
+                                <button onclick="updateRiderDeliveryStatus('${o.id}', 'Delivered')"
+                                    class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition">
+                                    Mark Delivered with Proof
+                                </button>
+                            </div>
                         ` : `
-                            <button onclick="updateRiderDeliveryStatus('${o.id}', 'Delivered')"
-                                class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition">
-                                Mark Delivered
-                            </button>
+                            <span class="text-right font-bold text-rose-700">Return order to seller</span>
                         `}
                     </div>
                 </div>
-            `)
+            `;
+                })
                 ].join("");
             }
 
@@ -2872,6 +4394,7 @@
                     const confirmedAt = order.deliveryConfirmedAt
                         ? new Date(order.deliveryConfirmedAt).toLocaleString()
                         : "Confirmation time unavailable";
+                    const selectedProof = riderDeliveryProofFiles.get(order.databaseId);
                     const items = (order.items || []).map(item =>
                         `<li>${escapeHTML(item.name)} × ${formatQuantity(Number(item.quantity) || 0)} ${getStockUnitLabel(item.stockUnit)}</li>`
                     ).join("");
@@ -2885,6 +4408,13 @@
                             </a>
                         `).join("");
                     return `
+                        <div class="space-y-2">
+                        ${order.unsuccessfulDeliveryReport
+                            ? `<p role="status" class="rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-800">
+                                Customer reports not receiving order ${escapeHTML(order.id)} after it was marked delivered.
+                                Report: ${escapeHTML(order.unsuccessfulDeliveryReport.reason)}
+                            </p>`
+                            : ""}
                         <details class="glass-card rounded-2xl border border-emerald-200 p-4">
                             <summary class="cursor-pointer list-none">
                                 <div class="flex items-start justify-between gap-3">
@@ -2900,150 +4430,31 @@
                                 <p><span class="font-semibold">Address:</span> ${escapeHTML(order.address)}</p>
                                 <p><span class="font-semibold">Payment:</span> ${escapeHTML(order.paymentMethod)}</p>
                                 <p><span class="font-semibold">Total:</span> ₱${(Number(order.totalAmount) || 0).toFixed(2)}</p>
+                                ${order.courierReview ? `<p><span class="font-semibold">Customer rider rating:</span> ${order.courierReview.rating}/5${order.courierReview.comment ? ` — ${escapeHTML(order.courierReview.comment)}` : ""}</p>` : ""}
                                 ${items ? `<div><p class="font-semibold">Items:</p><ul class="mt-1 list-inside list-disc text-slate-600">${items}</ul></div>` : ""}
                                 ${photos ? `<div><p class="font-semibold">Delivery photos (click to open):</p><div class="mt-2 flex flex-wrap gap-2">${photos}</div></div>` : `<p class="text-xs text-slate-500">No delivery photos are available for this order.</p>`}
+                                <div class="space-y-2 border-t border-slate-100 pt-3">
+                                    <label for="deliveryProof-${order.databaseId}" class="block text-xs font-bold text-slate-700">Replace delivery proof photo</label>
+                                    <input id="deliveryProof-${order.databaseId}" data-order-id="${order.databaseId}" data-replace-mode="true"
+                                        type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
+                                        onchange="handleRiderDeliveryProofSelection(this)"
+                                        class="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-2 file:font-bold file:text-emerald-700">
+                                    <div id="deliveryProofPreview-${order.databaseId}">
+                                        ${selectedProof ? `<img src="${selectedProof.imageData}" alt="Replacement delivery proof preview" class="mt-2 h-32 w-32 rounded-xl border border-slate-200 object-cover">` : ""}
+                                    </div>
+                                    <p id="deliveryProofStatus-${order.databaseId}" aria-live="polite" class="text-xs ${selectedProof ? "text-emerald-700" : "text-slate-500"}">
+                                        ${selectedProof ? "Replacement photo ready. Save it to replace the saved proof." : "Choose a JPG, PNG, or WEBP photo up to 1 MB."}
+                                    </p>
+                                    <button type="button" onclick="replaceCompletedRiderDeliveryProof('${order.databaseId}')"
+                                        class="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700">
+                                        Save replacement proof
+                                    </button>
+                                </div>
                             </div>
                         </details>
+                        </div>
                     `;
                 }).join("");
-        }
-
-        function renderAdminUsersTable(accounts) {
-            const tableBody = document.getElementById("adminUsersTableBody");
-            if (!tableBody) {
-                return;
-            }
-
-            if (!accounts.length) {
-                const row = document.createElement("tr");
-                const cell = document.createElement("td");
-                cell.colSpan = 5;
-                cell.className = "px-4 py-8 text-center text-slate-500";
-                cell.textContent = "No accounts found.";
-                row.appendChild(cell);
-                tableBody.replaceChildren(row);
-                return;
-            }
-
-            const rows = accounts.map(account => {
-                const row = document.createElement("tr");
-                const creator = account.createdBy;
-                const creatorId = creator && typeof creator === "object"
-                    ? creator.id || creator._id
-                    : creator;
-                const creatorName = creator && typeof creator === "object"
-                    ? creator.name || creator.email
-                    : null;
-                const creatorLabel = creatorId
-                    ? String(creatorId) === String(currentUser?.id)
-                        ? "You"
-                        : creatorName || "Admin"
-                    : account.role === "Admin"
-                        ? "Super Admin"
-                        : "—";
-                const values = [
-                    account.name || "—",
-                    account.email || "—",
-                    account.role || "—",
-                    account.deletedAt ? "Suspended" : "Active",
-                    creatorLabel
-                ];
-                values.forEach((value, index) => {
-                    const cell = document.createElement("td");
-                    cell.className = index === 4
-                        ? "px-4 py-3 text-right text-slate-400"
-                        : "px-4 py-3 text-slate-700";
-                    cell.textContent = value;
-                    row.appendChild(cell);
-                });
-                return row;
-            });
-            tableBody.replaceChildren(...rows);
-        }
-
-        async function renderAdminDashboard() {
-            const createAdminForm = document.getElementById("createAdminForm");
-            const isSuperAdmin = currentUser?.role === "Admin" &&
-                currentUser.adminLevel === "super_admin";
-            if (createAdminForm) {
-                if (isSuperAdmin) {
-                    ensureSettingsInterface();
-                    createAdminForm.classList.remove("hidden");
-                } else {
-                    createAdminForm.classList.add("hidden");
-                }
-            }
-
-            try {
-                const [dashboard, accounts] = await Promise.all([
-                    apiRequest("/api/admin/dashboard"),
-                    apiRequest("/api/admin/users")
-                ]);
-                const values = {
-                    adminActiveUsers: dashboard.users?.active,
-                    adminSuspendedUsers: dashboard.users?.suspended,
-                    adminCustomers: dashboard.users?.customers,
-                    adminVendors: dashboard.users?.vendors,
-                    adminRiders: dashboard.users?.riders,
-                    adminProducts: dashboard.products,
-                    adminOrders: dashboard.orders,
-                    adminDeliveries: dashboard.deliveries
-                };
-                Object.entries(values).forEach(([id, value]) => {
-                    const element = document.getElementById(id);
-                    if (element && Number.isFinite(Number(value))) {
-                        element.textContent = String(value);
-                    }
-                });
-                if (!Array.isArray(accounts)) {
-                    throw new Error("The server returned an invalid account list.");
-                }
-                renderAdminUsersTable(accounts);
-            } catch (error) {
-                console.error("Could not load admin dashboard.", error);
-                const tableBody = document.getElementById("adminUsersTableBody");
-                if (tableBody) {
-                    const row = document.createElement("tr");
-                    const cell = document.createElement("td");
-                    cell.colSpan = 5;
-                    cell.className = "px-4 py-8 text-center text-rose-700";
-                    cell.textContent = error.message || "Could not load accounts.";
-                    row.appendChild(cell);
-                    tableBody.replaceChildren(row);
-                }
-                showToast(error.message || "Could not load admin dashboard.", "error");
-            }
-        }
-
-        async function createAdminUser(event) {
-            event.preventDefault();
-            if (currentUser?.role !== "Admin" || currentUser.adminLevel !== "super_admin") {
-                showToast("Only the ATUDTA Super Admin can create Admin Users.", "error");
-                return;
-            }
-
-            const form = event.currentTarget;
-            const submitButton = form.querySelector('button[type="submit"]');
-            submitButton.disabled = true;
-            try {
-                const result = await apiRequest("/api/admin/users", {
-                    method: "POST",
-                    body: JSON.stringify({
-                        name: document.getElementById("adminName").value.trim(),
-                        email: document.getElementById("adminEmail").value.trim().toLowerCase(),
-                        password: document.getElementById("adminPassword").value,
-                        contactNumber: document.getElementById("adminContact").value.trim(),
-                        address: document.getElementById("adminAddress").value.trim()
-                    })
-                });
-                form.reset();
-                showToast(result.message || "Admin User created successfully.");
-                await renderAdminDashboard();
-            } catch (error) {
-                showToast(error.message || "Could not create the Admin User account.", "error");
-            } finally {
-                submitButton.disabled = false;
-            }
         }
 
         // Render All Views
@@ -3064,7 +4475,7 @@
             } else if (page === "rider" || page === "delivery") {
                 renderRiderDashboard();
             } else if (page === "admin") {
-                void renderAdminDashboard();
+                void loadAdminDashboard();
             }
         }
 
@@ -3089,10 +4500,10 @@
             const page = document.body.dataset.appPage;
             const publicPages = ["login", "signup"];
             const rolePageAllowed = {
-                Admin: ["admin"],
                 Customer: ["customer", "products", "payment", "reviews"],
                 Vendor: ["vendor"],
-                Rider: ["rider", "delivery"]
+                Rider: ["rider", "delivery"],
+                Admin: ["admin"]
             };
 
             if (!currentUser) {
@@ -3121,6 +4532,13 @@
             document.getElementById("headerUserLabel").textContent =
                 `${currentUser.name} (${currentUser.role}) - ${currentUser.barangay || "Polangui"}`;
             renderAuthHeaderButtons();
+            if (currentUser.role === "Vendor") {
+                await loadVendorAgreementStatus();
+            }
+            if (page === "admin") {
+                await loadAdminDashboard();
+                return;
+            }
             try {
                 await loadProductsFromDatabase();
             } catch (error) {
@@ -3149,7 +4567,11 @@
                     return;
                 }
                 try {
+                    const previousOrders = orders;
                     await loadOrdersFromDatabase();
+                    notifyNewDeliveryFailures(previousOrders);
+                    notifyNewCustomerNonReceiptReports(previousOrders);
+                    notifyNewProductReturnRequests(previousOrders);
                     orderRefreshErrorShown = false;
                     renderAll();
                 } catch (error) {

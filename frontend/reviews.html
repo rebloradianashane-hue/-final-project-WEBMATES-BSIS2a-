@@ -110,7 +110,15 @@
                         <label for="reviewOrder" class="block text-xs font-bold text-slate-500 uppercase mb-1">Delivered Order</label>
                         <select id="reviewOrder" required class="w-full p-2 border rounded-lg text-sm"></select>
                     </div>
-                    <textarea id="reviewComment" rows="3" placeholder="Write feedback about this product..." required class="w-full p-2 border rounded-lg text-sm text-slate-900 placeholder:text-slate-400"></textarea>
+                    <textarea id="reviewComment" rows="3" placeholder="Write feedback about this product..." required class="w-full p-2 border rounded-lg text-sm"></textarea>
+                    <div class="space-y-2">
+                        <label for="reviewImageInput" class="block text-xs font-bold text-slate-500 uppercase">Photo of the product you received (optional)</label>
+                        <input id="reviewImageInput" type="file" accept="image/jpeg,image/png,image/webp"
+                            onchange="handleReviewImageSelection(this)"
+                            class="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-white file:px-3 file:py-2 file:font-bold file:text-sage-700">
+                        <p id="reviewImageStatus" class="text-xs text-slate-500">JPG, PNG, or WEBP up to 1 MB.</p>
+                        <div id="reviewImagePreview"></div>
+                    </div>
                     <p id="reviewSubmissionError" class="hidden text-sm font-semibold text-rose-700" role="alert" aria-live="assertive"></p>
                     <p id="reviewEligibilityMessage" class="text-xs text-slate-500"></p>
                     <button id="submitReviewButton" type="submit" class="bg-sage-600 text-white font-bold px-4 py-2 rounded-lg text-sm hover:bg-sage-700 transition">Submit Review</button>

@@ -121,6 +121,70 @@ const unsuccessfulDeliveryReportSchema = new mongoose.Schema({
     }
 }, { _id: false });
 
+const courierReviewSchema = new mongoose.Schema({
+    customerID: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        required: true
+    },
+    rating: {
+        type: Number,
+        required: true,
+        min: 1,
+        max: 5,
+        validate: Number.isInteger
+    },
+    comment: {
+        type: String,
+        trim: true,
+        maxlength: 1000,
+        default: ''
+    },
+    reviewedAt: {
+        type: Date,
+        required: true,
+        default: Date.now
+    }
+}, { _id: false });
+
+const storeReviewSchema = new mongoose.Schema({
+    customerID: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        required: true
+    },
+    businessId: {
+        type: String,
+        required: true,
+        trim: true,
+        maxlength: 200
+    },
+    storeName: {
+        type: String,
+        required: true,
+        trim: true,
+        maxlength: 120
+    },
+    rating: {
+        type: Number,
+        required: true,
+        min: 1,
+        max: 5,
+        validate: Number.isInteger
+    },
+    comment: {
+        type: String,
+        trim: true,
+        maxlength: 1000,
+        default: ''
+    },
+    reviewedAt: {
+        type: Date,
+        required: true,
+        default: Date.now
+    }
+}, { _id: false });
+
 const orderSchema = new mongoose.Schema({
     orderNumber: {
         type: String,
@@ -221,6 +285,14 @@ const orderSchema = new mongoose.Schema({
     unsuccessfulDeliveryReport: {
         type: unsuccessfulDeliveryReportSchema,
         default: null
+    },
+    courierReview: {
+        type: courierReviewSchema,
+        default: null
+    },
+    storeReviews: {
+        type: [storeReviewSchema],
+        default: []
     }
 }, { timestamps: true });
 

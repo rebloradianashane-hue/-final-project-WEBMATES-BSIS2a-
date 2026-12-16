@@ -21,6 +21,14 @@ async function verifyPassword(password, storedPassword) {
   return crypto.timingSafeEqual(key, Buffer.from(storedKey, 'hex'));
 }
 
+function getAccountModel(role) {
+  return role === 'Admin' ? Admin : User;
+}
+
+function capitalizeFirstLetter(value) {
+  return String(value || '').trim().replace(/^(\p{L})/u, letter => letter.toLocaleUpperCase());
+}
+
 function isValidBirthdate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;
@@ -37,22 +45,28 @@ function isValidBirthdate(value) {
 }
 
 async function createAccount(account) {
-  const user = new User({
-    ...account,
-    email: account.email.trim().toLowerCase(),
-    password: await hashPassword(account.password)
+  const AccountModel = getAccountModel(account.role);
+  const OtherAccountModel = account.role === 'Admin' ? User : Admin;
+  const email = account.email.trim().toLowerCase();
+  const contactNumber = account.contactNumber.trim();
+  const existingOtherAccount = await OtherAccountModel.exists({
+    $or: [{ email }, { contactNumber }]
   });
-  return user.save();
-}
+  if (existingOtherAccount) {
+    const error = new Error('Email or contact number is already registered.');
+    error.code = 11000;
+    error.keyPattern = { email: 1, contactNumber: 1 };
+    throw error;
+  }
 
-async function createAdminAccount(account) {
-  const admin = new Admin({
+  const savedAccount = new AccountModel({
     ...account,
-    role: 'Admin',
-    email: account.email.trim().toLowerCase(),
+    name: capitalizeFirstLetter(account.name),
+    email,
+    contactNumber,
     password: await hashPassword(account.password)
   });
-  return admin.save();
+  return savedAccount.save();
 }
 
 function publicAccount(user) {
@@ -65,11 +79,4 @@ function publicAccount(user) {
   };
 }
 
-module.exports = {
-  createAccount,
-  createAdminAccount,
-  hashPassword,
-  isValidBirthdate,
-  publicAccount,
-  verifyPassword
-};
+module.exports = { capitalizeFirstLetter, createAccount, getAccountModel, hashPassword, isValidBirthdate, publicAccount, verifyPassword };

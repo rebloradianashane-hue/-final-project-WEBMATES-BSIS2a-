@@ -75,16 +75,22 @@ const orderRoutes = require('./routes/orderRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const authRoutes = require('./routes/authRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const vendorRoutes = require('./routes/vendorRoutes');
 
 app.use('/api/register', registerRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/vendor', vendorRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/products', productsRoutes);
 app.use('/api/deliveries', deliveryRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/payments', paymentRoutes);
+
+app.get('/', (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'frontend', 'index.html'));
+});
 
 app.use(express.static(path.join(__dirname, '..', 'frontend')));
 
@@ -93,13 +99,6 @@ app.get('/api/health/database', (req, res) => {
     connected: mongoose.connection.readyState === 1,
     database: mongoose.connection.name || null
   });
-});
-
-// ==========================================
-// STEP 3.5: ROOT ROUTE HANDLER (Fixes Cannot GET /)
-// ==========================================
-app.get('/', (req, res) => {
-  res.send('AtudTA Backend API is successfully running and connected to MongoDB!');
 });
 
 // ==========================================
